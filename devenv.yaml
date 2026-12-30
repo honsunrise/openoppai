@@ -6,3 +6,8 @@ inputs:
     inputs:
       nixpkgs:
         follows: nixpkgs
+  nsh:
+    url: github:honsunrise/nsh-nix
+    inputs:
+      nixpkgs:
+        follows: nixpkgs

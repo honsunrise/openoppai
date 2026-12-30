@@ -4,8 +4,18 @@ on:
   push:
     tags:
       - "v*"
+      - "nsh-openoppai-v*"
   workflow_dispatch:
     inputs:
+      package:
+        description: "Release scope: workspace (both crates), openoppai, or nsh-openoppai"
+        required: true
+        default: "workspace"
+        type: choice
+        options:
+          - workspace
+          - openoppai
+          - nsh-openoppai
       version:
         description: "Target version (e.g. 0.2.0) or bump keyword (patch, minor, major, current)"
         required: true
@@ -34,7 +44,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      name: ${{ steps.resolve.outputs.name }}
+      scope: ${{ steps.resolve.outputs.scope }}
       version: ${{ steps.resolve.outputs.version }}
       tag: ${{ steps.resolve.outputs.tag }}
     steps:
@@ -53,30 +63,46 @@ jobs:
           fetch-depth: 1
           token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Resolve release version
+      - name: Resolve release scope and version
         id: resolve
         env:
           EVENT_NAME: ${{ github.event_name }}
           REF_NAME: ${{ github.ref_name }}
+          INPUT_PACKAGE: ${{ inputs.package }}
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           python3 - <<'PY'
           import os, pathlib, re, sys, tomllib
 
-          cargo_path = pathlib.Path("Cargo.toml")
-          content = cargo_path.read_text(encoding="utf-8")
-          pkg = tomllib.loads(content)["package"]
-          name = pkg["name"]
-          current = pkg["version"]
-
           event = os.environ["EVENT_NAME"]
           if event == "push":
               ref_tag = os.environ["REF_NAME"]
-              expected = f"v{current}"
-              if ref_tag != expected:
-                  sys.exit(f"Tag {ref_tag} does not match Cargo.toml version {current} (expected {expected})")
-              target = current
+              if ref_tag.startswith("nsh-openoppai-v"):
+                  scope = "nsh-openoppai"
+                  manifest = pathlib.Path("crates/nsh-openoppai/Cargo.toml")
+                  current = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["version"]
+                  expected = f"nsh-openoppai-v{current}"
+                  if ref_tag != expected:
+                      sys.exit(f"Tag {ref_tag} does not match {manifest} version {current} (expected {expected})")
+                  target = current
+                  tag = ref_tag
+              else:
+                  scope = "workspace"
+                  manifest = pathlib.Path("Cargo.toml")
+                  current = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["version"]
+                  expected = f"v{current}"
+                  if ref_tag != expected:
+                      sys.exit(f"Tag {ref_tag} does not match Cargo.toml version {current} (expected {expected})")
+                  target = current
+                  tag = ref_tag
           else:
+              scope = os.environ.get("INPUT_PACKAGE", "workspace").strip() or "workspace"
+              manifest = (
+                  pathlib.Path("crates/nsh-openoppai/Cargo.toml")
+                  if scope == "nsh-openoppai"
+                  else pathlib.Path("Cargo.toml")
+              )
+              current = tomllib.loads(manifest.read_text(encoding="utf-8"))["package"]["version"]
               spec = os.environ.get("INPUT_VERSION", "current").strip()
               if spec == "current":
                   target = current
@@ -99,13 +125,13 @@ jobs:
                   ):
                       sys.exit(f"Invalid version: {spec}")
                   target = spec
+              tag = f"nsh-openoppai-v{target}" if scope == "nsh-openoppai" else f"v{target}"
 
-          tag = f"v{target}"
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"name={name}\n")
+              out.write(f"scope={scope}\n")
               out.write(f"version={target}\n")
               out.write(f"tag={tag}\n")
-          print(f"Resolved {name} {target} ({tag})")
+          print(f"Resolved scope={scope} version={target} tag={tag}")
           PY
 
   release:
@@ -137,99 +163,144 @@ jobs:
       - name: Prepare release version
         env:
           EVENT_NAME: ${{ github.event_name }}
-          REF_NAME: ${{ github.ref_name }}
+          TARGET_SCOPE: ${{ needs.prepare.outputs.scope }}
           TARGET_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           python3 - <<'PY'
-          import os, pathlib, re, sys, tomllib
+          import json, os, pathlib, re, sys, tomllib
 
-          cargo_path = pathlib.Path("Cargo.toml")
-          content = cargo_path.read_text(encoding="utf-8")
-          pkg = tomllib.loads(content)["package"]
-          name = pkg["name"]
-          current = pkg["version"]
+          scope = os.environ["TARGET_SCOPE"]
           target = os.environ["TARGET_VERSION"]
-
           event = os.environ["EVENT_NAME"]
-          if event == "push":
-              ref_tag = os.environ["REF_NAME"]
-              expected = f"v{current}"
-              if ref_tag != expected or target != current:
-                  sys.exit(f"Tag {ref_tag} does not match Cargo.toml version {current} (expected {expected})")
-          elif target != current:
-              updated, count = re.subn(
-                  r'(?m)^(version\s*=\s*")[^"]+(")',
-                  rf'\g<1>{target}\g<2>',
-                  content,
-                  count=1,
-              )
-              if count != 1:
-                  sys.exit("Failed to update version in Cargo.toml")
-              cargo_path.write_text(updated, encoding="utf-8")
 
-          print(f"Prepared {name} {target} (v{target})")
+          root_manifest = pathlib.Path("Cargo.toml")
+          nsh_manifest = pathlib.Path("crates/nsh-openoppai/Cargo.toml")
+          nsh_json = pathlib.Path("crates/nsh-openoppai/nsh.json")
+
+          if scope == "workspace":
+              manifests = [root_manifest, nsh_manifest]
+          elif scope == "openoppai":
+              manifests = [root_manifest]
+          else:
+              manifests = [nsh_manifest]
+
+          if event != "push":
+              for path in manifests:
+                  content = path.read_text(encoding="utf-8")
+                  current = tomllib.loads(content)["package"]["version"]
+                  if current != target:
+                      updated, count = re.subn(
+                          r'(?m)^(version\s*=\s*")[^"]+(")',
+                          rf'\g<1>{target}\g<2>',
+                          content,
+                          count=1,
+                      )
+                      if count != 1:
+                          sys.exit(f"Failed to update version in {path}")
+                      if scope == "workspace" and path == nsh_manifest:
+                          updated, d_count = re.subn(
+                              r'(?m)^(openoppai\s*=\s*\{[^}]*?\bversion\s*=\s*")[^"]+(")',
+                              rf'\g<1>{target}\g<2>',
+                              updated,
+                              count=1,
+                          )
+                          if d_count != 1:
+                              sys.exit(f"Failed to update openoppai dependency in {path}")
+                      path.write_text(updated, encoding="utf-8")
+              if nsh_manifest in manifests:
+                  data = json.loads(nsh_json.read_text(encoding="utf-8"))
+                  if data.get("version") != target:
+                      data["version"] = target
+                      nsh_json.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+          for path in manifests:
+              ver = tomllib.loads(path.read_text(encoding="utf-8"))["package"]["version"]
+              if ver != target:
+                  sys.exit(f"{path} version {ver} != target {target}")
+          if nsh_manifest in manifests:
+              ver = json.loads(nsh_json.read_text(encoding="utf-8")).get("version")
+              if ver != target:
+                  sys.exit(f"{nsh_json} version {ver!r} != target {target!r}")
+          print(f"Prepared scope={scope} version={target}")
           PY
 
-      - name: Verify formatting, Clippy, tests, and package
+      - name: Verify formatting, Clippy, tests, docs, and package
+        env:
+          TARGET_SCOPE: ${{ needs.prepare.outputs.scope }}
         run: |
           taplo format --check
           cargo fmt --all -- --check
-          cargo clippy --no-default-features --all-targets -- -D warnings
-          cargo clippy --all-targets -- -D warnings
-          cargo clippy --all-features --all-targets -- -D warnings
-          cargo test --no-default-features
-          cargo test
-          cargo test --all-features
-          RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
-          cargo publish --dry-run --allow-dirty
+          cargo clippy -p openoppai --no-default-features --all-targets -- -D warnings
+          cargo clippy -p openoppai --all-targets -- -D warnings
+          cargo clippy -p openoppai --all-features --all-targets -- -D warnings
+          cargo clippy -p nsh-openoppai --all-targets -- -D warnings
+          cargo clippy -p nsh-openoppai --no-default-features --lib --test physics_and_natupy_e2e -- -D warnings
+          cargo test -p openoppai --no-default-features
+          cargo test -p openoppai
+          cargo test -p openoppai --all-features
+          cargo test -p nsh-openoppai
+          cargo test -p nsh-openoppai --no-default-features --test physics_and_natupy_e2e
+          RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+          if [ "$TARGET_SCOPE" = "workspace" ]; then
+            cargo publish --workspace --dry-run --allow-dirty
+          else
+            cargo publish -p "$TARGET_SCOPE" --dry-run --allow-dirty
+          fi
 
       - name: Check crates.io sparse index
         id: crates_status
         if: github.event_name == 'push' || inputs.publish_crate == true
         env:
-          CRATE_NAME: ${{ needs.prepare.outputs.name }}
+          TARGET_SCOPE: ${{ needs.prepare.outputs.scope }}
           CRATE_VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           python3 - <<'PY'
           import json, os, sys, urllib.error, urllib.request
 
+          scope = os.environ["TARGET_SCOPE"]
           ver = os.environ["CRATE_VERSION"]
           ver_base = ver.partition("+")[0]
-          name = os.environ["CRATE_NAME"]
-          lo = name.lower()
-          p = f"{lo[:2]}/{lo[2:4]}/{lo}"
-          url = f"https://index.crates.io/{p}"
-          req = urllib.request.Request(
-              url,
-              headers={"User-Agent": "openoppai-release-bot (https://github.com/honsunrise/openoppai)"},
-          )
-          published = False
-          try:
-              with urllib.request.urlopen(req, timeout=15) as resp:
-                  for line in resp.read().decode("utf-8", "replace").splitlines():
-                      line = line.strip()
-                      if not line:
-                          continue
-                      try:
-                          entry_ver = json.loads(line).get("vers")
-                      except Exception:
-                          continue
-                      if not isinstance(entry_ver, str):
-                          continue
-                      if entry_ver == ver:
-                          published = True
-                          break
-                      if entry_ver.partition("+")[0] == ver_base:
-                          sys.exit(
-                              f"::error::Version {ver} for {name} conflicts with already-published crates.io version "
-                              f"{entry_ver} (Cargo registry uniqueness ignores SemVer build metadata)."
-                          )
-          except urllib.error.HTTPError as e:
-              if e.code != 404:
-                  raise
+          crate_names = ["openoppai", "nsh-openoppai"] if scope == "workspace" else [scope]
+
+          all_published = True
+          for name in crate_names:
+              lo = name.lower()
+              p = f"{lo[:2]}/{lo[2:4]}/{lo}"
+              url = f"https://index.crates.io/{p}"
+              req = urllib.request.Request(
+                  url,
+                  headers={"User-Agent": "openoppai-release-bot (https://github.com/honsunrise/openoppai)"},
+              )
+              published = False
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      for line in resp.read().decode("utf-8", "replace").splitlines():
+                          line = line.strip()
+                          if not line:
+                              continue
+                          try:
+                              entry_ver = json.loads(line).get("vers")
+                          except Exception:
+                              continue
+                          if not isinstance(entry_ver, str):
+                              continue
+                          if entry_ver == ver:
+                              published = True
+                              break
+                          if entry_ver.partition("+")[0] == ver_base:
+                              sys.exit(
+                                  f"::error::Version {ver} for {name} conflicts with already-published crates.io version "
+                                  f"{entry_ver} (Cargo registry uniqueness ignores SemVer build metadata)."
+                              )
+              except urllib.error.HTTPError as e:
+                  if e.code != 404:
+                      raise
+              if not published:
+                  all_published = False
+              print(f"{name} {ver}: already_published={published}")
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"already_published={'true' if published else 'false'}\n")
+              out.write(f"already_published={'true' if all_published else 'false'}\n")
           PY
 
       - name: Commit version bump, tag, and create GitHub Release
@@ -251,7 +322,11 @@ jobs:
             needs_tag_push=false
             has_version_bump=false
 
-            release_files=(Cargo.toml)
+            release_files=(
+              Cargo.toml
+              crates/nsh-openoppai/Cargo.toml
+              crates/nsh-openoppai/nsh.json
+            )
             if [ -f Cargo.lock ] && git ls-files --error-unmatch Cargo.lock >/dev/null 2>&1; then
               release_files+=(Cargo.lock)
             fi
@@ -340,21 +415,21 @@ jobs:
         if: (github.event_name == 'push' || inputs.publish_crate == true) && steps.crates_status.outputs.already_published != 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
-          RELEASE_NAME: ${{ needs.prepare.outputs.name }}
+          TARGET_SCOPE: ${{ needs.prepare.outputs.scope }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
           RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          name="$RELEASE_NAME"
+          scope="$TARGET_SCOPE"
           ver="$RELEASE_VERSION"
           tag="$RELEASE_TAG"
 
           if [ "$DRY_RUN" = "true" ]; then
-            echo "Dry run enabled; skipping crates.io upload for ${name} ${ver}."
+            echo "Dry run enabled; skipping crates.io upload for ${scope} ${ver}."
             {
               echo "## Release Summary"
               echo "- Mode: **dry-run**"
-              echo "- Crate: \`${name} ${ver}\` (verified, not uploaded)"
+              echo "- Scope: \`${scope}\` \`${ver}\` (verified, not uploaded)"
             } >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
@@ -375,16 +450,70 @@ jobs:
             exit 1
           fi
 
-          cargo publish
-          {
-            echo "## Release Summary"
-            echo "- Published \`${name} ${ver}\` to crates.io"
-          } >> "$GITHUB_STEP_SUMMARY"
+          python3 - <<'PY'
+          import json, os, subprocess, urllib.error, urllib.request
+
+          scope = os.environ["TARGET_SCOPE"]
+          ver = os.environ["RELEASE_VERSION"]
+          crate_names = ["openoppai", "nsh-openoppai"] if scope == "workspace" else [scope]
+
+          def is_published(crate_name: str, target_ver: str) -> bool:
+              lo = crate_name.lower()
+              p = f"{lo[:2]}/{lo[2:4]}/{lo}"
+              url = f"https://index.crates.io/{p}"
+              req = urllib.request.Request(
+                  url,
+                  headers={"User-Agent": "openoppai-release-bot (https://github.com/honsunrise/openoppai)"},
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as resp:
+                      for line in resp.read().decode("utf-8", "replace").splitlines():
+                          line = line.strip()
+                          if not line:
+                              continue
+                          try:
+                              if json.loads(line).get("vers") == target_ver:
+                                  return True
+                          except Exception:
+                              continue
+              except urllib.error.HTTPError as e:
+                  if e.code != 404:
+                      raise
+              return False
+
+          already = []
+          pending = []
+          for name in crate_names:
+              if is_published(name, ver):
+                  print(f"{name} {ver} is already published on crates.io; skipping.")
+                  already.append(name)
+              else:
+                  pending.append(name)
+
+          summary = ["## Release Summary"]
+          for name in already:
+              summary.append(f"- Skipped `{name} {ver}` (already published)")
+
+          if pending:
+              if scope == "workspace":
+                  cmd = ["cargo", "publish", "--workspace"]
+                  for name in already:
+                      cmd.extend(["--exclude", name])
+              else:
+                  cmd = ["cargo", "publish", "-p", pending[0]]
+              print(f"Publishing ({', '.join(pending)}) {ver}...")
+              subprocess.run(cmd, check=True)
+              for name in pending:
+                  summary.append(f"- Published `{name} {ver}` to crates.io")
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write("\n".join(summary) + "\n")
+          PY
 
       - name: Record already-published summary
         if: steps.crates_status.outputs.already_published == 'true'
         run: |
           {
             echo "## Release Summary"
-            echo "- \`${{ needs.prepare.outputs.name }} ${{ needs.prepare.outputs.version }}\` is already published on crates.io (skipped)"
+            echo "- \`${{ needs.prepare.outputs.scope }}\` \`${{ needs.prepare.outputs.version }}\` is already published on crates.io (skipped)"
           } >> "$GITHUB_STEP_SUMMARY"

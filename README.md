@@ -2,7 +2,12 @@
 
 Pure-Rust implementation of the [OpenOPPAI](https://openoppai.com/) 2D dual-dome spring-damper soft-body physics lab, coordinate-based 21-landmark hand gesture recognizers, `tiny-skia` software RGBA renderer, and the NatuPy 3D reduced-order FEM breast surface displacement engine (including exact-interpolating Loop subdivision).
 
-## Features
+## Workspace Crates
+
+- **`openoppai`** (root): Pure-Rust core engine with zero Native Shell dependencies.
+- **`nsh-openoppai`** ([`crates/nsh-openoppai`](crates/nsh-openoppai/README.md)): Native Shell (`nsh 0.11.1`) bindings, hardware-accelerated `Painter` renderers, `<OpenOppai />` / `<NatuPyView />` components, and interactive TSX lab example.
+
+## Features (`openoppai`)
 
 - **`physics`**: 2D dual-dome volume-preserving soft-body spring-damper simulator (`OpenOppaiPhysics`), single-point hold/drag, multi-finger indentation field (`FIELD_SAMPLES = 81`), and geodesic hemisphere wireframe generator (`HemisphereMesh`).
 - **`gesture`**: Hardware-agnostic 21-landmark pinch (`PinchRecognizer`) and multi-hand fingertip press (`FreehandRecognizer`) recognizers.

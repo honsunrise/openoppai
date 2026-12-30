@@ -40,10 +40,11 @@ jobs:
           taplo format --check
           cargo fmt --all -- --check
 
-      - name: Check docs and package
+      - name: Check docs and packages
         run: |
-          RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
-          cargo package --list
+          RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps
+          cargo package -p openoppai --list
+          cargo package -p nsh-openoppai --list
 
   test:
     name: test (${{ matrix.os }})
@@ -62,15 +63,30 @@ jobs:
 
       - name: Run Clippy
         run: |
-          cargo clippy --locked --no-default-features --all-targets -- -D warnings
-          cargo clippy --locked --all-targets -- -D warnings
-          cargo clippy --locked --all-features --all-targets -- -D warnings
+          cargo clippy --locked -p openoppai --no-default-features --all-targets -- -D warnings
+          cargo clippy --locked -p openoppai --all-targets -- -D warnings
+          cargo clippy --locked -p openoppai --all-features --all-targets -- -D warnings
+          cargo clippy --locked -p nsh-openoppai --all-targets -- -D warnings
+          cargo clippy --locked -p nsh-openoppai --no-default-features --lib --test physics_and_natupy_e2e -- -D warnings
 
       - name: Run tests
         run: |
-          cargo test --locked --no-default-features
-          cargo test --locked
-          cargo test --locked --all-features
+          cargo test --locked -p openoppai --no-default-features
+          cargo test --locked -p openoppai
+          cargo test --locked -p openoppai --all-features
+          cargo test --locked -p nsh-openoppai
+          cargo test --locked -p nsh-openoppai --no-default-features --test physics_and_natupy_e2e
+
+      - name: Cross-check iOS device and Simulator targets on macOS
+        if: runner.os == 'macOS'
+        run: |
+          rustup target add aarch64-apple-ios aarch64-apple-ios-sim
+          cargo clippy --locked -p openoppai --lib --no-default-features --target aarch64-apple-ios -- -D warnings
+          cargo clippy --locked -p openoppai --lib --all-features --target aarch64-apple-ios -- -D warnings
+          cargo clippy --locked -p nsh-openoppai --lib --no-default-features --target aarch64-apple-ios -- -D warnings
+          cargo clippy --locked -p nsh-openoppai --lib --target aarch64-apple-ios -- -D warnings
+          cargo clippy --locked -p nsh-openoppai --lib --no-default-features --target aarch64-apple-ios-sim -- -D warnings
+          cargo clippy --locked -p nsh-openoppai --lib --target aarch64-apple-ios-sim -- -D warnings
 
   cross-check:
     name: cross-check (${{ matrix.target }})
@@ -96,10 +112,12 @@ jobs:
         with:
           key: ${{ matrix.target }}
 
-      - name: Run Clippy (default and no-default-features)
+      - name: Run Clippy
         run: |
-          cargo clippy --locked --lib --no-default-features --target ${{ matrix.target }} -- -D warnings
-          cargo clippy --locked --lib --all-features --target ${{ matrix.target }} -- -D warnings
+          cargo clippy --locked -p openoppai --lib --no-default-features --target ${{ matrix.target }} -- -D warnings
+          cargo clippy --locked -p openoppai --lib --all-features --target ${{ matrix.target }} -- -D warnings
+          cargo clippy --locked -p nsh-openoppai --lib --no-default-features --target ${{ matrix.target }} -- -D warnings
+          cargo clippy --locked -p nsh-openoppai --lib --target ${{ matrix.target }} -- -D warnings
 
   wasm-runtime-test:
     name: wasm-runtime-test (wasm32-wasip1)
@@ -122,4 +140,4 @@ jobs:
       - name: Execute integration tests under wasmtime
         env:
           CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
-        run: cargo test --locked --target wasm32-wasip1 --test openoppai_e2e
+        run: cargo test --locked -p openoppai --target wasm32-wasip1 --test openoppai_e2e
