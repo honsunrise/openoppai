@@ -1,0 +1,125 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install nightly rustfmt
+        run: |
+          rustup toolchain install nightly-2026-11-08 --profile minimal --component rustfmt
+          echo "RUSTFMT=$(rustup which --toolchain nightly-2026-11-08 rustfmt)" >> "$GITHUB_ENV"
+
+      - uses: taiki-e/install-action@taplo
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: |
+          taplo format --check
+          cargo fmt --all -- --check
+
+      - name: Check docs and package
+        run: |
+          RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
+          cargo package --list
+
+  test:
+    name: test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run Clippy
+        run: |
+          cargo clippy --locked --no-default-features --all-targets -- -D warnings
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --all-features --all-targets -- -D warnings
+
+      - name: Run tests
+        run: |
+          cargo test --locked --no-default-features
+          cargo test --locked
+          cargo test --locked --all-features
+
+  cross-check:
+    name: cross-check (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - wasm32-unknown-unknown
+          - aarch64-apple-ios
+          - aarch64-linux-android
+          - x86_64-linux-android
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install target
+        run: rustup target add ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Run Clippy (default and no-default-features)
+        run: |
+          cargo clippy --locked --lib --no-default-features --target ${{ matrix.target }} -- -D warnings
+          cargo clippy --locked --lib --all-features --target ${{ matrix.target }} -- -D warnings
+
+  wasm-runtime-test:
+    name: wasm-runtime-test (wasm32-wasip1)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install wasm32-wasip1 target
+        run: rustup target add wasm32-wasip1
+
+      - uses: taiki-e/install-action@wasmtime
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: wasm32-wasip1
+
+      - name: Execute integration tests under wasmtime
+        env:
+          CARGO_TARGET_WASM32_WASIP1_RUNNER: wasmtime
+        run: cargo test --locked --target wasm32-wasip1 --test openoppai_e2e

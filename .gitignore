@@ -1,0 +1,5 @@
+**/target/
+.nsh/
+.DS_Store
+/.devenv/
+/.devenv.flake.nix

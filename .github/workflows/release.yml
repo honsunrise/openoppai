@@ -1,0 +1,390 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Target version (e.g. 0.2.0) or bump keyword (patch, minor, major, current)"
+        required: true
+        default: "current"
+        type: string
+      publish_crate:
+        description: "Publish crate(s) to crates.io"
+        required: false
+        default: true
+        type: boolean
+      dry_run:
+        description: "Verify build and publish without pushing commits/tags, creating releases, or uploading to crates.io"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      name: ${{ steps.resolve.outputs.name }}
+      version: ${{ steps.resolve.outputs.version }}
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - name: Validate release branch
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run != true
+        env:
+          RELEASE_REF: ${{ github.ref }}
+        run: |
+          if [ "$RELEASE_REF" != "refs/heads/main" ]; then
+            echo "::error::Manual releases with dry_run=false must be triggered from refs/heads/main (got ${RELEASE_REF})."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve release version
+        id: resolve
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, sys, tomllib
+
+          cargo_path = pathlib.Path("Cargo.toml")
+          content = cargo_path.read_text(encoding="utf-8")
+          pkg = tomllib.loads(content)["package"]
+          name = pkg["name"]
+          current = pkg["version"]
+
+          event = os.environ["EVENT_NAME"]
+          if event == "push":
+              ref_tag = os.environ["REF_NAME"]
+              expected = f"v{current}"
+              if ref_tag != expected:
+                  sys.exit(f"Tag {ref_tag} does not match Cargo.toml version {current} (expected {expected})")
+              target = current
+          else:
+              spec = os.environ.get("INPUT_VERSION", "current").strip()
+              if spec == "current":
+                  target = current
+              elif spec in ("patch", "minor", "major"):
+                  m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", current)
+                  if not m:
+                      sys.exit(f"Cannot bump non-plain semver version: {current}")
+                  major, minor, patch = map(int, m.groups())
+                  if spec == "major":
+                      target = f"{major + 1}.0.0"
+                  elif spec == "minor":
+                      target = f"{major}.{minor + 1}.0"
+                  else:
+                      target = f"{major}.{minor}.{patch + 1}"
+              else:
+                  spec = spec.removeprefix("v")
+                  if not re.fullmatch(
+                      r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?",
+                      spec,
+                  ):
+                      sys.exit(f"Invalid version: {spec}")
+                  target = spec
+
+          tag = f"v{target}"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"name={name}\n")
+              out.write(f"version={target}\n")
+              out.write(f"tag={tag}\n")
+          print(f"Resolved {name} {target} ({tag})")
+          PY
+
+  release:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    concurrency:
+      group: release-publish-${{ inputs.dry_run && github.run_id || needs.prepare.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install nightly rustfmt
+        run: |
+          rustup toolchain install nightly-2026-11-08 --profile minimal --component rustfmt
+          echo "RUSTFMT=$(rustup which --toolchain nightly-2026-11-08 rustfmt)" >> "$GITHUB_ENV"
+
+      - uses: taiki-e/install-action@taplo
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Prepare release version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          TARGET_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, re, sys, tomllib
+
+          cargo_path = pathlib.Path("Cargo.toml")
+          content = cargo_path.read_text(encoding="utf-8")
+          pkg = tomllib.loads(content)["package"]
+          name = pkg["name"]
+          current = pkg["version"]
+          target = os.environ["TARGET_VERSION"]
+
+          event = os.environ["EVENT_NAME"]
+          if event == "push":
+              ref_tag = os.environ["REF_NAME"]
+              expected = f"v{current}"
+              if ref_tag != expected or target != current:
+                  sys.exit(f"Tag {ref_tag} does not match Cargo.toml version {current} (expected {expected})")
+          elif target != current:
+              updated, count = re.subn(
+                  r'(?m)^(version\s*=\s*")[^"]+(")',
+                  rf'\g<1>{target}\g<2>',
+                  content,
+                  count=1,
+              )
+              if count != 1:
+                  sys.exit("Failed to update version in Cargo.toml")
+              cargo_path.write_text(updated, encoding="utf-8")
+
+          print(f"Prepared {name} {target} (v{target})")
+          PY
+
+      - name: Verify formatting, Clippy, tests, and package
+        run: |
+          taplo format --check
+          cargo fmt --all -- --check
+          cargo clippy --no-default-features --all-targets -- -D warnings
+          cargo clippy --all-targets -- -D warnings
+          cargo clippy --all-features --all-targets -- -D warnings
+          cargo test --no-default-features
+          cargo test
+          cargo test --all-features
+          RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features
+          cargo publish --dry-run --allow-dirty
+
+      - name: Check crates.io sparse index
+        id: crates_status
+        if: github.event_name == 'push' || inputs.publish_crate == true
+        env:
+          CRATE_NAME: ${{ needs.prepare.outputs.name }}
+          CRATE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, urllib.error, urllib.request
+
+          ver = os.environ["CRATE_VERSION"]
+          ver_base = ver.partition("+")[0]
+          name = os.environ["CRATE_NAME"]
+          lo = name.lower()
+          p = f"{lo[:2]}/{lo[2:4]}/{lo}"
+          url = f"https://index.crates.io/{p}"
+          req = urllib.request.Request(
+              url,
+              headers={"User-Agent": "openoppai-release-bot (https://github.com/honsunrise/openoppai)"},
+          )
+          published = False
+          try:
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  for line in resp.read().decode("utf-8", "replace").splitlines():
+                      line = line.strip()
+                      if not line:
+                          continue
+                      try:
+                          entry_ver = json.loads(line).get("vers")
+                      except Exception:
+                          continue
+                      if not isinstance(entry_ver, str):
+                          continue
+                      if entry_ver == ver:
+                          published = True
+                          break
+                      if entry_ver.partition("+")[0] == ver_base:
+                          sys.exit(
+                              f"::error::Version {ver} for {name} conflicts with already-published crates.io version "
+                              f"{entry_ver} (Cargo registry uniqueness ignores SemVer build metadata)."
+                          )
+          except urllib.error.HTTPError as e:
+              if e.code != 404:
+                  raise
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"already_published={'true' if published else 'false'}\n")
+          PY
+
+      - name: Commit version bump, tag, and create GitHub Release
+        if: inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          tag="$RELEASE_TAG"
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+            orig_sha=$(git rev-parse HEAD)
+            needs_main_push=false
+            needs_tag_push=false
+            has_version_bump=false
+
+            release_files=(Cargo.toml)
+            if [ -f Cargo.lock ] && git ls-files --error-unmatch Cargo.lock >/dev/null 2>&1; then
+              release_files+=(Cargo.lock)
+            fi
+
+            if ! git diff --quiet -- "${release_files[@]}"; then
+              git add -- "${release_files[@]}"
+              has_version_bump=true
+            fi
+
+            prepared_tree=$(git write-tree)
+
+            if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+              tag_sha=$(git rev-parse -q --verify "refs/tags/${tag}^{commit}" || true)
+              if [ -z "$tag_sha" ]; then
+                echo "::error::Existing tag ${tag} does not point to a commit."
+                exit 1
+              fi
+
+              if [ "$has_version_bump" = "true" ]; then
+                tag_parents=$(git rev-list --parents -n 1 "$tag_sha")
+                tag_tree=$(git rev-parse "${tag_sha}^{tree}")
+                if [ "$tag_parents" != "${tag_sha} ${orig_sha}" ] || [ "$tag_tree" != "$prepared_tree" ]; then
+                  echo "::error::Existing tag ${tag} points to ${tag_sha}, which does not match prepared release tree from ${orig_sha}."
+                  exit 1
+                fi
+                echo "Reusing existing release commit ${tag_sha} for tag ${tag}."
+                git checkout --force --detach "$tag_sha"
+                if ! git merge-base --is-ancestor "$tag_sha" refs/remotes/origin/main; then
+                  needs_main_push=true
+                fi
+              elif [ "$tag_sha" != "$orig_sha" ]; then
+                echo "::error::Existing tag ${tag} points to ${tag_sha}, not current HEAD ${orig_sha}."
+                exit 1
+              fi
+            else
+              if [ "$has_version_bump" = "true" ]; then
+                git commit -m "chore(release): ${tag}"
+                needs_main_push=true
+              fi
+              git tag -a "$tag" -m "Release ${tag}"
+              needs_tag_push=true
+            fi
+
+            push_refs=()
+            if [ "$needs_main_push" = "true" ]; then
+              push_refs+=("HEAD:refs/heads/main")
+            fi
+            if [ "$needs_tag_push" = "true" ]; then
+              push_refs+=("refs/tags/${tag}")
+            fi
+
+            if [ "${#push_refs[@]}" -gt 0 ]; then
+              git push --atomic origin "${push_refs[@]}"
+            fi
+          fi
+
+          head_sha=$(git rev-parse HEAD)
+          if ! git fetch --no-tags origin "refs/tags/${tag}"; then
+            echo "::error::Remote tag ${tag} could not be fetched from origin."
+            exit 1
+          fi
+          remote_tag_sha=$(git rev-parse -q --verify "FETCH_HEAD^{commit}" || true)
+          if [ -z "$remote_tag_sha" ] || [ "$remote_tag_sha" != "$head_sha" ]; then
+            echo "::error::Remote tag ${tag} points to ${remote_tag_sha:-<non-commit>}, not verified HEAD ${head_sha}."
+            exit 1
+          fi
+
+          ver_without_build="${RELEASE_VERSION%%+*}"
+          is_prerelease=false
+          if [[ "$ver_without_build" == *-* ]]; then
+            is_prerelease=true
+          fi
+
+          release_args=(--verify-tag --title "$tag" --generate-notes)
+          if [ "$is_prerelease" = "true" ]; then
+            release_args+=(--prerelease)
+          fi
+
+          if ! existing_prerelease=$(gh release view "$tag" --json isPrerelease --jq .isPrerelease 2>/dev/null); then
+            gh release create "$tag" "${release_args[@]}"
+          elif [ "$existing_prerelease" != "$is_prerelease" ]; then
+            gh release edit "$tag" --prerelease="$is_prerelease"
+          fi
+
+      - name: Publish crate(s) to crates.io
+        if: (github.event_name == 'push' || inputs.publish_crate == true) && steps.crates_status.outputs.already_published != 'true'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+          RELEASE_NAME: ${{ needs.prepare.outputs.name }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          name="$RELEASE_NAME"
+          ver="$RELEASE_VERSION"
+          tag="$RELEASE_TAG"
+
+          if [ "$DRY_RUN" = "true" ]; then
+            echo "Dry run enabled; skipping crates.io upload for ${name} ${ver}."
+            {
+              echo "## Release Summary"
+              echo "- Mode: **dry-run**"
+              echo "- Crate: \`${name} ${ver}\` (verified, not uploaded)"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if [ -z "${CARGO_REGISTRY_TOKEN:-}" ]; then
+            echo "::error::CARGO_REGISTRY_TOKEN secret is not configured."
+            exit 1
+          fi
+
+          head_sha=$(git rev-parse HEAD)
+          if ! git fetch --no-tags origin "refs/tags/${tag}"; then
+            echo "::error::Remote tag ${tag} could not be fetched from origin before publish."
+            exit 1
+          fi
+          remote_tag_sha=$(git rev-parse -q --verify "FETCH_HEAD^{commit}" || true)
+          if [ -z "$remote_tag_sha" ] || [ "$remote_tag_sha" != "$head_sha" ]; then
+            echo "::error::Remote tag ${tag} points to ${remote_tag_sha:-<non-commit>}, not verified HEAD ${head_sha}."
+            exit 1
+          fi
+
+          cargo publish
+          {
+            echo "## Release Summary"
+            echo "- Published \`${name} ${ver}\` to crates.io"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record already-published summary
+        if: steps.crates_status.outputs.already_published == 'true'
+        run: |
+          {
+            echo "## Release Summary"
+            echo "- \`${{ needs.prepare.outputs.name }} ${{ needs.prepare.outputs.version }}\` is already published on crates.io (skipped)"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,34 @@
+[package]
+name = "openoppai"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+license = "MIT OR Apache-2.0"
+description = "Pure-Rust OpenOPPAI 2D dual-dome soft-body physics, hand gesture recognizers, tiny-skia renderer, and NatuPy 3D reduced-order FEM breast surface motion engine"
+homepage = "https://github.com/honsunrise/openoppai"
+repository = "https://github.com/honsunrise/openoppai"
+keywords = ["physics", "simulation", "soft-body", "fem", "openoppai"]
+categories = ["simulation", "graphics", "science"]
+readme = "README.md"
+include = [
+  "/src/**",
+  "/tests/**",
+  "/README.md",
+  "/LICENSE-APACHE",
+  "/LICENSE-MIT",
+  "/THIRD_PARTY_NOTICES.md",
+  "/Cargo.toml",
+]
+
+[features]
+default = ["natupy", "render"]
+natupy = []
+render = ["dep:tiny-skia"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+tiny-skia = { version = "0.11", optional = true }
+
+[lints.rust]
+missing_docs = "warn"
+unsafe_code = "forbid"
