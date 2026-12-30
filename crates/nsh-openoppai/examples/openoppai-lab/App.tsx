@@ -2,6 +2,8 @@ import { effect, host, mount, Scroll, signal, Text, View } from "nsh";
 import { Button, Link, Slider, Switch, Tab, Tabs } from "nsh/base";
 import { Window } from "nsh/desktop";
 import {
+  AnimeView,
+  type AnimeViewRef,
   FreehandGesture,
   NatuPyModel,
   NatuPyView,
@@ -32,7 +34,15 @@ const NATUPY_MESH_LEVELS = [
   { level: 3, label: "Ultra", trisPerSide: 1664 },
 ] as const;
 
-type WorkspaceTab = "lab2d" | "fem3d" | "split";
+const ANIME_MOTIONS = [
+  { id: "breathing", label: "Breathe" },
+  { id: "run", label: "Run" },
+  { id: "bounce", label: "Bounce" },
+  { id: "dance", label: "Dance" },
+  { id: "idle", label: "Tap Only" },
+] as const;
+
+type WorkspaceTab = "lab2d" | "anime" | "fem3d" | "split";
 
 type CameraHandsPayload = {
   hands?: Point2[][];
@@ -161,6 +171,7 @@ function SectionDivider() {
 function App() {
   let labRef: OpenOppaiRef | undefined;
   let natupyRef: NatuPyViewRef | undefined;
+  let animeRef: AnimeViewRef | undefined;
   const pinch = new PinchGesture();
   const freehand = new FreehandGesture();
   let pinchHolding = false;
@@ -198,6 +209,13 @@ function App() {
   const camPitch = signal(-0.14);
   const natupySummary = signal("Ready — 400 mL, bra, Run 60fps");
   const natupyMetrics = signal("Drag the 3D viewport to orbit. Press Run 60fps Gait Cycle for exact metrics.");
+
+  // Anime character Live2D FEM state
+  const animeMotion = signal<string>("breathing");
+  const animePlaying = signal(true);
+  const animeShowMesh = signal(false);
+  const animeStatus = signal("Tap or hold-drag directly on the character, or choose a motion preset.");
+  const animeTelemetry = signal("N3 Δy: +0.0 mm · Range: 0.0 mm");
 
   const formatTrial = () => String(trials()).padStart(3, "0");
 
@@ -493,9 +511,10 @@ function App() {
   };
 
   const show2D = () => activeTab() === "lab2d" || activeTab() === "split";
+  const showAnime = () => activeTab() === "anime";
   const show3D = () => activeTab() === "fem3d" || activeTab() === "split";
 
-  // Keep 2D/3D refs, trial counter, and live camera lifecycle synchronized when switching tabs.
+  // Keep 2D/3D/Anime refs, trial counter, and live camera lifecycle synchronized when switching tabs.
   effect(() => {
     if (!show2D()) {
       labRef = undefined;
@@ -510,6 +529,9 @@ function App() {
         host.post("camera.stop", {});
         cameraOn.set(false);
       }
+    }
+    if (!showAnime()) {
+      animeRef = undefined;
     }
     if (!show3D()) {
       natupyRef = undefined;
@@ -547,6 +569,21 @@ function App() {
                 }
               >
                 2D Physics Lab
+              </Text>
+            </Tab>
+            <Tab
+              selected={activeTab() === "anime"}
+              onPress={() => activeTab.set("anime")}
+              class="px-3.5 py-1.5 rounded-md"
+            >
+              <Text
+                class={
+                  activeTab() === "anime"
+                    ? "text-xs font-semibold text-[#004c39]"
+                    : "text-xs font-medium text-[#4a6158]"
+                }
+              >
+                Anime Character
               </Text>
             </Tab>
             <Tab
@@ -712,6 +749,156 @@ function App() {
                   <LabButton label="Release" variant="ghost" onPress={releaseHold} />
                 </View>
               </View>
+            </View>
+          </View>
+        ) : null}
+
+        {/* Anime Character Live2D FEM Showcase */}
+        {showAnime() ? (
+          <View class="flex-row flex-wrap gap-5 items-start">
+            {/* Character Portrait Stage */}
+            <View class="flex-1 min-w-[540px] gap-3">
+              <View class="h-[580px] w-full rounded-2xl border border-[#d6e4dc] bg-[#eef7f3] overflow-hidden">
+                <AnimeView
+                  ref={(el) => {
+                    animeRef = el;
+                  }}
+                  volumeMl={volume()}
+                  condition={condition()}
+                  adult
+                  motion={animeMotion()}
+                  playing={animePlaying()}
+                  softness={softness()}
+                  damping={damping()}
+                  showMesh={animeShowMesh()}
+                  onTrial={(ev) => {
+                    trials.set(ev.trials);
+                    animeStatus.set(`Impulse on ${ev.side} (trial ${String(ev.trials).padStart(3, "0")})`);
+                  }}
+                  onTelemetry={(ev) => {
+                    const dy = ev.telemetry.n3DispMm[1] ?? 0;
+                    animeTelemetry.set(
+                      `N3 Δy: ${dy >= 0 ? "+" : ""}${dy.toFixed(1)} mm · Range: ${ev.telemetry.n3VerticalRangeMm.toFixed(1)} mm · Peak: ${ev.telemetry.maxDispMm.toFixed(1)} mm`,
+                    );
+                  }}
+                  onError={(ev) => animeStatus.set(`Anime physics error: ${ev.message}`)}
+                />
+              </View>
+              <View class="flex-row flex-wrap items-center justify-between gap-2 px-1">
+                <Text class="text-xs text-[#4b6259]">{animeStatus()}</Text>
+                <Text class="text-xs font-mono text-[#005842]">{animeTelemetry()}</Text>
+              </View>
+            </View>
+
+            {/* Right Anime Physics Controls */}
+            <View class="w-[330px] rounded-2xl border border-[#d6e4dc] bg-white p-5 gap-4">
+              <View class="gap-2.5">
+                <LabButton
+                  label="Bounce Character"
+                  variant="primary"
+                  full
+                  onPress={() => void animeRef?.impulse("both")}
+                />
+                <View class="flex-row gap-2">
+                  <LabButton label="Left" full onPress={() => void animeRef?.impulse("right")} />
+                  <LabButton label="Right" full onPress={() => void animeRef?.impulse("left")} />
+                  <LabButton
+                    label="Reset"
+                    onPress={() => {
+                      animeRef?.reset();
+                      trials.set(0);
+                      animeStatus.set("Reset anime soft-body state.");
+                    }}
+                  />
+                </View>
+              </View>
+
+              <SectionDivider />
+
+              <View class="gap-2">
+                <View class="flex-row items-center justify-between">
+                  <Text class="text-xs font-semibold text-[#173027]">Character Motion</Text>
+                  <LabButton
+                    label={animePlaying() ? "Pause" : "Play"}
+                    active={animePlaying()}
+                    onPress={() => animePlaying.set(!animePlaying())}
+                  />
+                </View>
+                <View class="flex-row flex-wrap gap-1.5">
+                  {ANIME_MOTIONS.map((m) => (
+                    <LabButton
+                      label={m.label}
+                      active={animeMotion() === m.id}
+                      onPress={() => animeMotion.set(m.id)}
+                    />
+                  ))}
+                </View>
+              </View>
+
+              <SectionDivider />
+
+              <View class="gap-2">
+                <Text class="text-xs font-semibold text-[#173027]">Support Condition (NatuPy FEM)</Text>
+                <View class="flex-row gap-1.5">
+                  {NATUPY_CONDITIONS.map((c) => (
+                    <LabButton
+                      label={c.label}
+                      active={condition() === c.id}
+                      full
+                      onPress={() => condition.set(c.id)}
+                    />
+                  ))}
+                </View>
+              </View>
+
+              <SectionDivider />
+
+              <View class="gap-2">
+                <View class="flex-row items-center justify-between">
+                  <Text class="text-xs font-semibold text-[#173027]">Volume (per side)</Text>
+                  <Text class="text-xs font-mono font-semibold text-[#005842]">{`${volume()} mL`}</Text>
+                </View>
+                <View class="flex-row flex-wrap gap-1.5">
+                  {ALL_VOLUMES.map((v) => (
+                    <LabButton
+                      label={`${v}`}
+                      active={volume() === v}
+                      onPress={() => volume.set(v)}
+                    />
+                  ))}
+                </View>
+              </View>
+
+              <SectionDivider />
+
+              <View class="gap-3">
+                <SliderControl
+                  label="Softness"
+                  valueText={`${softness().toFixed(2)}x`}
+                  value={softness()}
+                  min={1.0}
+                  max={2.0}
+                  step={0.05}
+                  onChange={(v) => softness.set(Math.round(v * 20) / 20)}
+                />
+                <SliderControl
+                  label="Damping"
+                  valueText={`${damping().toFixed(2)}x`}
+                  value={damping()}
+                  min={0.25}
+                  max={1.0}
+                  step={0.05}
+                  onChange={(v) => damping.set(Math.round(v * 20) / 20)}
+                />
+              </View>
+
+              <SectionDivider />
+
+              <SwitchRow
+                label="Show Live2D FEM Cage"
+                checked={animeShowMesh()}
+                onChange={(c) => animeShowMesh.set(c)}
+              />
             </View>
           </View>
         ) : null}

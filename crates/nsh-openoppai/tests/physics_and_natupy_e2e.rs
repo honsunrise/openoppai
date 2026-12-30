@@ -160,6 +160,8 @@ fn typescript_declarations_include_all_exports() {
         "NatuPyModel",
         "NatuPyViewProps",
         "NatuPyViewRef",
+        "AnimeViewProps",
+        "AnimeViewRef",
         "subdivision",
         "wireframe",
     ] {

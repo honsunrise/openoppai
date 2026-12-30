@@ -1,6 +1,8 @@
 //! Native Shell (`nsh` `0.11.1`) bindings, hardware-accelerated [`Painter`](nsh_core::element::Painter)
 //! renderers, and interactive [`OpenOppai`] / [`NatuPyView`] components backed by [`openoppai`].
 
+#[cfg(feature = "natupy")]
+pub mod anime;
 pub mod bridge;
 pub mod component;
 #[cfg(feature = "natupy")]
@@ -9,6 +11,8 @@ pub mod painter;
 
 use std::cell::RefCell;
 
+#[cfg(feature = "natupy")]
+pub use anime::{AnimeView, AnimeViewApi, AnimeViewEvent, AnimeViewProps};
 #[cfg(feature = "natupy")]
 pub use bridge::SurfacePoint;
 pub use bridge::{
@@ -36,6 +40,7 @@ use crate::bridge::to_js_error;
 
 #[native_module("nsh-openoppai")]
 fn native(registry: &mut Registry) {
+    registry.assets(nsh_core::assets!());
     registry.class::<OpenOppaiLab>();
     registry.class::<PinchGesture>();
     registry.class::<FreehandGesture>();
@@ -44,6 +49,8 @@ fn native(registry: &mut Registry) {
     registry.register::<OpenOppai>();
     #[cfg(feature = "natupy")]
     registry.register::<NatuPyView>();
+    #[cfg(feature = "natupy")]
+    registry.register::<AnimeView>();
 }
 
 /// Headless 2D OpenOPPAI physics lab exposed to JS/TSX and Rust.

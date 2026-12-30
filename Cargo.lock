@@ -342,6 +342,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88"
 dependencies = [
  "hybrid-array",
+ "zeroize",
 ]
 
 [[package]]
@@ -413,7 +414,7 @@ checksum = "6a1f896587b6f2c069c73d2f0913e2d590c3990285cd2f0b6aa02b786b4c679c"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
 ]
 
 [[package]]
@@ -954,6 +955,7 @@ dependencies = [
  "const-oid",
  "crypto-common 0.2.2",
  "ctutils",
+ "zeroize",
 ]
 
 [[package]]
@@ -974,7 +976,7 @@ checksum = "c6232dd377dcc64799954cbd3a9bb882e9cdc1308ccd87b1c098f1fb2eaf82a8"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
 ]
 
 [[package]]
@@ -1435,7 +1437,7 @@ checksum = "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
 ]
 
 [[package]]
@@ -2079,7 +2081,7 @@ dependencies = [
  "quote",
  "rustc_version",
  "simd_cesu8",
- "syn 3.0.12",
+ "syn 3.0.13",
 ]
 
 [[package]]
@@ -2183,7 +2185,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "regex",
- "syn 3.0.12",
+ "syn 3.0.13",
 ]
 
 [[package]]
@@ -2474,9 +2476,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-base"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa9df7e436cbb6cb4ba8bef798e2c69849de18793b73f0754cc801ee5dc2ed04"
+checksum = "ad78e6682103d7ba20860b8f9ec14ff79c01dd74fbc6f799df02c465663992fc"
 dependencies = [
  "chrono",
  "html5ever",
@@ -2502,9 +2504,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-bundler"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8843dc309680e638810c13a8bb8a4aeb478d3fc4da6659681a15da64d936d4a1"
+checksum = "20bb315fbb172d89aad2788e59e05a3a0d0f440eda4034ed261575f8642f68ea"
 dependencies = [
  "anyhow",
  "dunce",
@@ -2534,9 +2536,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-core"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4d67e37929a39f877afe51cf99d043e509ae82d3b77518abf923c895255fdac"
+checksum = "d5debdd040fddedba2237bd7c3c7811c7416f18d96f41d3ab2d21fcecd26d513"
 dependencies = [
  "cap-std",
  "crc32fast",
@@ -2569,6 +2571,7 @@ dependencies = [
  "tokio-tungstenite",
  "unicode-linebreak",
  "unicode-properties",
+ "unicode-segmentation",
  "ureq",
  "url",
  "windows-sys 0.61.2",
@@ -2577,9 +2580,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-dev"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4233858d1be8682164247ee82993309dcb8f8c1f36d6bad15b6914f6f99d7d7e"
+checksum = "4e69f6d6d5c5f565bee09a808d54ec48f071e170018099b35ed4b00a619c3a68"
 dependencies = [
  "base64 0.22.1",
  "dunce",
@@ -2591,9 +2594,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-engine"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f9154cf6b78569057173bb8b08c7d66e9a798b7e344ef4ba2e9128c2cf7e5dc1"
+checksum = "4b069620e37d9c854ed7faf003ae52dd8ff105fe61e2f304d774eb34b8fcdfd9"
 dependencies = [
  "crossbeam-channel",
  "env_filter",
@@ -2615,9 +2618,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-i18n"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5ba63a0fae666ac73f4555e7aa253e562839bc7ebd00e12c880175c98a1ac0b"
+checksum = "c11aebcd31e6826fcb3b560b57bebed4c57eb93ab940df89574f769335935749"
 dependencies = [
  "jiff-tzdb",
  "rust-i18n-support",
@@ -2626,12 +2629,11 @@ dependencies = [
 
 [[package]]
 name = "nsh-js"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1a21d4ff07de43cb50bd5947fa835fa5809664f42355e28626d7bd81876c0421"
+checksum = "edf7f97a8824a4d9e7698357c0b406fdce7a1a224ee5e5d7c9e73b11fa81b77a"
 dependencies = [
  "futures-util",
- "getrandom 0.4.4",
  "icu_normalizer",
  "libc",
  "log",
@@ -2653,9 +2655,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-macros"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5623fef8f1d49ccb10a542ea2746dea491f16c9c280d4cff0f893d98a59e385a"
+checksum = "0e8e80932450a65b566ea4323d164031d7dcb085e3232b7c4d3f2f5f8f92f227"
 dependencies = [
  "imagesize",
  "proc-macro2",
@@ -2667,22 +2669,23 @@ dependencies = [
 
 [[package]]
 name = "nsh-openoppai"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "nsh-base",
  "nsh-core",
  "nsh-engine",
  "nsh-testing",
  "openoppai",
+ "png 0.17.16",
  "serde",
  "tempfile",
 ]
 
 [[package]]
 name = "nsh-package"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6816d8ef03adde1ae2950d6e76f57139d5050da926cd959c426a916a82c848c0"
+checksum = "8280d768c1b98b068de856a98e181f1ba1d324796895575bf0b6250df9728d14"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -2696,9 +2699,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-testing"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d91be98c4157fdef93430f861ebd5281373f4871461f788e1e701db7ec3c77d"
+checksum = "42839e6888d3dfb157f5a1deb86f120d7dbc4da19a00e3fcd37a7f68d82216a6"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
@@ -2720,9 +2723,9 @@ dependencies = [
 
 [[package]]
 name = "nsh-updater"
-version = "0.11.1"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7e1ecf351c33f2673d833f1b8c98dcea8c4cce543b549181a427fec1cd148843"
+checksum = "84d53e7653e0804ae5643d3b096c65b4b2600e4a17c6b243d61b12739646ac26"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -2844,7 +2847,7 @@ dependencies = [
 
 [[package]]
 name = "openoppai"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "tiny-skia 0.11.4",
@@ -2951,7 +2954,7 @@ dependencies = [
  "phf 0.14.0",
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
 ]
 
 [[package]]
@@ -3569,7 +3572,7 @@ checksum = "358938fd6df944c1e44bb328b60fb275f13c804aac47ba26a1165d45a3f87756"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
 ]
 
 [[package]]
@@ -3780,9 +3783,9 @@ checksum = "a993555f31e5a609f617c12db6250dedcac1b0a85076912c436e6fc9b2c8e6a3"
 
 [[package]]
 name = "quickjs-jit"
-version = "0.15.3"
+version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01581d3951cc9cedf06010a2eefd706bec0f3982c4a716858f8702d9b6950c3b"
+checksum = "48487f1ec2ccc6ec81a9a77e979d3848c0081ffecc773aa5950c1adcbd1ea85b"
 dependencies = [
  "quickjs-jit-core",
  "quickjs-jit-macro",
@@ -3790,9 +3793,9 @@ dependencies = [
 
 [[package]]
 name = "quickjs-jit-core"
-version = "0.15.3"
+version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0fa65319e1ac5bdd978a7f43182dd7159a41360bc5b99641dd37230ec45847b9"
+checksum = "3781a2d0c45db2b7543ae16b86747b463bcf38861514495af5294067e9b35492"
 dependencies = [
  "async-lock",
  "half",
@@ -3803,9 +3806,9 @@ dependencies = [
 
 [[package]]
 name = "quickjs-jit-macro"
-version = "0.15.3"
+version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa1c2cbf41c04874d54796c7bbc0d3128dc4e41d9035c8ef40659287d6a99939"
+checksum = "30f1ffae2df36220c7b5c319b425814ca0b153b63b3386df11751ea5d52f0ec1"
 dependencies = [
  "convert_case",
  "indexmap",
@@ -3813,14 +3816,14 @@ dependencies = [
  "proc-macro2",
  "quickjs-jit-core",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
 ]
 
 [[package]]
 name = "quickjs-jit-stdlib"
-version = "0.15.3"
+version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "194636e38eda3b4142c65a263b6f4a3f513decf8badd7a583e95df812dca5055"
+checksum = "40da8fa07d5d3a042ca6e56ebfd889d9fb7d468781b26fedc0d2d414492f4164"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -3877,9 +3880,9 @@ dependencies = [
 
 [[package]]
 name = "quickjs-jit-sys"
-version = "0.15.3"
+version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "799b2000a4ae845191d883d37cc64d2a4b359243e6a6801ff1d90b4918e5981d"
+checksum = "b080a8d1fd3ce6ccfe918aa99f09d574a1fdb8ecfc6461aeaae5f435a342d3af"
 dependencies = [
  "bindgen",
  "cc",
@@ -4037,7 +4040,7 @@ checksum = "92ecd8964f8453721699a1ed72037b0db49ce2f5a5138486ee89bed6f67cdf3a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
 ]
 
 [[package]]
@@ -4602,14 +4605,16 @@ dependencies = [
 
 [[package]]
 name = "rsa"
-version = "0.10.0-rc.19"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "33405e321e16ef941ca66e254f6904c3aafd3c7ff001fb88bf11c73eb75c2b85"
+checksum = "23e77fd77e0dea28b3011fd62d15445b7de7959333b0276d930e03be0f755699"
 dependencies = [
  "const-oid",
  "crypto-bigint",
+ "crypto-common 0.2.2",
  "crypto-primes",
  "digest 0.11.3",
+ "hmac",
  "pkcs1",
  "pkcs8",
  "rand_core 0.10.1",
@@ -4917,14 +4922,14 @@ checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
 ]
 
 [[package]]
 name = "serde_json"
-version = "1.0.157"
+version = "1.0.158"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
+checksum = "32677bed4724cf5acfc0a6e253be59bdf934239bd35e0e5f7c67966db69bf39a"
 dependencies = [
  "foldhash 0.2.0",
  "indexmap",
@@ -5272,9 +5277,9 @@ dependencies = [
 
 [[package]]
 name = "syn"
-version = "3.0.12"
+version = "3.0.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b72eeaa69e2cd64084ba427a92c2838858189ee7942021345e2e5cedf20f3ae5"
+checksum = "af4b03738931e2778b1086eb155f0d5a82e1e0197ebee01483c1a23a6e3ba2e4"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -5289,7 +5294,7 @@ checksum = "901704edd0dfe137f1987838ee4f259e4e063c31371bdb423f7ae38ec6f77f02"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
 ]
 
 [[package]]
@@ -5393,7 +5398,7 @@ checksum = "8affb847cf9e2042115052c2c7103652ebffd3a83225849e2434b0266e7a0e1f"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
  "unicode-ident",
 ]
 
@@ -5498,7 +5503,7 @@ checksum = "78773a2a397f451582ce068015985c33193cf6dea8b74d2a639fe457b2f07b0e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
 ]
 
 [[package]]
@@ -5617,7 +5622,7 @@ checksum = "a1bf18edb3c3149ac77584ae2b04ad490ff938f9acf35a61296cf105509fef64"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
 ]
 
 [[package]]
@@ -6046,7 +6051,7 @@ dependencies = [
  "bumpalo",
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
  "wasm-bindgen-shared",
 ]
 
@@ -6436,7 +6441,7 @@ checksum = "ec8ebde2db3681e8c9980cc27822030e68752690ddfa9473e739aeb4dbde6d71"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
  "synstructure",
 ]
 
@@ -6477,7 +6482,7 @@ checksum = "f75b4683f6c7f45248d4d64056a24298c6281e0993356d7d1b4a1a962ef10d4a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
  "synstructure",
 ]
 
@@ -6533,7 +6538,7 @@ checksum = "c3743ddbf47738d929cd1ae2e199d40d0162979dfe31aef8ae646d2bf00bf97a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn 3.0.13",
 ]
 
 [[package]]

@@ -1,15 +1,15 @@
 [package]
 name = "nsh-openoppai"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.101"
 license = "MIT OR Apache-2.0"
 description = "Native Shell module and interactive 2D/3D UI components backed by openoppai"
-homepage = "https://github.com/honsunrise/openoppai"
 repository = "https://github.com/honsunrise/openoppai"
 keywords = ["nsh", "nshm", "physics", "simulation", "openoppai"]
 readme = "README.md"
 include = [
+  "/assets/**",
   "/src/**",
   "/tests/**",
   "/examples/openoppai-lab/*.ts",
@@ -29,8 +29,8 @@ default = ["natupy"]
 natupy = ["openoppai/natupy"]
 
 [dependencies]
-nsh-core = { version = "0.11.1", default-features = false }
-openoppai = { version = "0.1.0", path = "../..", default-features = false, features = [
+nsh-core = { version = "0.12.0", default-features = false }
+openoppai = { version = "=0.1.1", path = "../..", default-features = false, features = [
   "render",
 ] }
 serde = { version = "1", features = ["derive"] }
@@ -39,10 +39,10 @@ serde = { version = "1", features = ["derive"] }
 tempfile = "3"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dev-dependencies]
-nsh-base = { version = "0.11.1", default-features = false }
-nsh-core = { version = "0.11.1", features = ["declarations"] }
-nsh-engine = { version = "0.11.1", default-features = false }
-nsh-testing = { version = "0.11.1", features = ["bundle"] }
+nsh-base = { version = "0.12.0", default-features = false }
+nsh-core = { version = "0.12.0", features = ["declarations"] }
+nsh-engine = { version = "0.12.0", default-features = false }
+nsh-testing = { version = "0.12.0", features = ["bundle"] }
 
 [lints.rust]
 missing_docs = "warn"

@@ -1,6 +1,6 @@
 # nsh-openoppai
 
-Native Shell (`nsh 0.11.1`) module backed by [`openoppai`](https://github.com/honsunrise/openoppai), providing JS/TSX bindings, hardware-accelerated `Painter` renderers, and declarative `<OpenOppai />` / `<NatuPyView />` components ported from [OpenOPPAI](https://openoppai.com/) and [NatuPy](https://github.com/mino-minomushi/NatuPy).
+Native Shell (`nsh 0.12.0`) module backed by [`openoppai`](https://github.com/honsunrise/openoppai), providing JS/TSX bindings, hardware-accelerated `Painter` renderers, and declarative `<OpenOppai />` / `<AnimeView />` / `<NatuPyView />` components ported from [OpenOPPAI](https://openoppai.com/) and [NatuPy](https://github.com/mino-minomushi/NatuPy).
 
 Live interactive Web demo: **[https://honsunrise.github.io/openoppai/](https://honsunrise.github.io/openoppai/)**
 
@@ -9,6 +9,7 @@ Live interactive Web demo: **[https://honsunrise.github.io/openoppai/](https://h
 - **Pure-Rust core via [`openoppai`](https://crates.io/crates/openoppai)**: Re-exports the standalone `openoppai` crate with zero `nsh-core` coupling in the core engine.
 - **`<OpenOppai />` 2D Physics Component & `OpenOppaiLab` Class**: Hardware-accelerated Native Shell `Painter` canvas with 160x80 indexed-PNG caustics, geodesic wireframe overlay, pointer tap/hold-and-drag handling, and imperative ref API (`bounce`, `impulse`, `beginHold`, `moveHold`, `releaseHold`, `pressContacts`, `setTrackedHands`, `reset`, `geometry`, `snapshot`).
 - **Gesture State Machines (`PinchGesture`, `FreehandGesture`)**: Native Shell class wrappers over `openoppai`'s 21-landmark hand gesture recognizers.
+- **`<AnimeView />` Interactive 2D Anime Character Showcase (`natupy` feature)**: Live2D-style `32×40` control-cage bilinear deformer over a cel-shaded portrait driven in real time by left/right `NatuPy` FEM solvers, breathing/gait/bounce/dance cycles, direct tap/drag soft-body impulses, and an optional Live2D FEM cage overlay.
 - **`<NatuPyView />` 3D FEM Visualizer & `NatuPyModel` Class (`natupy` feature, enabled by default)**: Real-time 60 FPS interpolating Loop-subdivided 3D surface visualizer (levels `0..=3`, up to 3,328 dual-side triangles), Blinn-Phong displacement heat-map shading, wireframe toggle, `N3` tip trail, and orbit camera. Requires `adult = true`.
 
 ## Usage

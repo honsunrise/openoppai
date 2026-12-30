@@ -72,6 +72,11 @@ test("runs OpenOPPAI lab, camera host hand tracking, and NatuPy 3D view", async 
   await app.press("Reset");
   await app.waitFor("text:TRIAL 000");
 
+  await app.press("Anime Character");
+  await app.waitFor("text:Bounce Character");
+  await app.press("Bounce Character");
+  await app.waitFor("text:TRIAL 001");
+
   await app.press("3D NatuPy FEM");
   await app.press("Run 60fps Gait Cycle");
   await app.waitFor("text:NatuPy (400 mL · bra · L) · N3 vertical range: 44.52 mm");

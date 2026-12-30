@@ -47,9 +47,9 @@ jobs:
           echo "CC_wasm32_unknown_unknown=clang" >> "$GITHUB_ENV"
           echo "AR_wasm32_unknown_unknown=llvm-ar" >> "$GITHUB_ENV"
 
-      - name: Install nsh CLI (v0.11.1)
+      - name: Install nsh CLI (v0.12.0)
         run: |
-          NSH_VERSION=v0.11.1 curl -fsSL https://github.com/longbridge/nsh/releases/download/v0.11.1/install.sh | sh
+          NSH_VERSION=v0.12.0 curl -fsSL https://github.com/longbridge/nsh/releases/download/v0.12.0/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/nsh" --version
 

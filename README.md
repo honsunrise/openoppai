@@ -7,7 +7,7 @@ Live interactive WebAssembly demo (built with `nsh-openoppai`): **[https://honsu
 ## Workspace Crates
 
 - **`openoppai`** (root): Pure-Rust core engine with zero Native Shell dependencies.
-- **`nsh-openoppai`** ([`crates/nsh-openoppai`](crates/nsh-openoppai/README.md)): Native Shell (`nsh 0.11.1`) bindings, hardware-accelerated `Painter` renderers, `<OpenOppai />` / `<NatuPyView />` components, and interactive TSX lab example.
+- **`nsh-openoppai`** ([`crates/nsh-openoppai`](crates/nsh-openoppai/README.md)): Native Shell (`nsh 0.12.0`) bindings, hardware-accelerated `Painter` renderers, `<OpenOppai />` / `<AnimeView />` / `<NatuPyView />` components, and interactive TSX lab example.
 
 ## Features (`openoppai`)
 

@@ -4,12 +4,11 @@ resolver = "3"
 
 [package]
 name = "openoppai"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.101"
 license = "MIT OR Apache-2.0"
 description = "Pure-Rust OpenOPPAI 2D dual-dome soft-body physics, hand gesture recognizers, tiny-skia renderer, and NatuPy 3D reduced-order FEM breast surface motion engine"
-homepage = "https://github.com/honsunrise/openoppai"
 repository = "https://github.com/honsunrise/openoppai"
 keywords = ["physics", "simulation", "soft-body", "fem", "openoppai"]
 categories = ["simulation", "graphics", "science"]
