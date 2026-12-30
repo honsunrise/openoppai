@@ -546,7 +546,7 @@ function App() {
           <View class="gap-0.5">
             <Text class="text-xl font-semibold text-[#0d221b]">OpenOPPAI Physics Lab</Text>
             <Text class="text-xs text-[#546b62]">
-              Soft-body 2D spring simulator, webcam hand tracking, and NatuPy 3D FEM surface viewer
+              Soft-body 2D spring simulator, anime character Live2D FEM, webcam hand tracking, and NatuPy 3D surface viewer
             </Text>
           </View>
 

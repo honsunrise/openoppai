@@ -1,8 +1,9 @@
 //! Live2D-style interactive 2D anime character physics component `<AnimeView />`.
 //!
-//! Deforms an embedded cel-shaded portrait (`384x512`) in real time through a `32x40`
-//! control-cage bilinear warp driven by both `openoppai::natupy::SwayModel` (left and right
-//! reduced-order FEM solvers) and direct interactive pointer tap/hold-and-drag impulses.
+//! Renders an anime character portrait (`asset:/@nsh-openoppai/anime_character.png`) through a
+//! GPU-accelerated Canvas 2D [`Painter`] affine-mapped triangle mesh driven in real time by both
+//! `openoppai::natupy::SwayModel` (left and right reduced-order FEM solvers) and direct interactive
+//! pointer tap/hold-and-drag impulses.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
@@ -10,28 +11,23 @@ use std::f64::consts::PI;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use nsh_core::canvas::{LineCap, LineJoin};
+use nsh_core::TouchPhase;
+use nsh_core::canvas::{CanvasGradient, LineCap, LineJoin};
 use nsh_core::color::{Hsla, Rgba};
 use nsh_core::element::{
-    Accessible, Bounds, Event, ImageSrc, Interactive, IntoElement, JsError, MouseEvent, Painter,
+    Accessible, Bounds, Event, ImageAsset, Interactive, IntoElement, JsError, MouseEvent, Painter,
     ParentElement, Points, PressEvent, Prop, Props, Scope, Signal, Styled, TouchEvent, canvas, component,
-    effect, image, methods, next_frame, signal, spawn, view,
+    effect, methods, next_frame, signal, spawn, view,
 };
-use nsh_core::{ResizeMode, TouchPhase};
+use nsh_core::geometry::{Percentage, Point, Size};
 use openoppai::OpenOppaiError;
 use openoppai::natupy::{AT_REST, BreastSide, Condition, SwayModel, arm_swing, drive_from_poses};
 
 use crate::bridge::to_js_error;
 use crate::natupy::NatuPyTelemetry;
 
-const PORTRAIT_PNG: &[u8] = include_bytes!("assets/anime_character.png");
-const IMG_W: usize = 384;
-const IMG_H: usize = 512;
-const GRID_X: usize = 32;
-const GRID_Y: usize = 40;
-const GRID_COLS: usize = GRID_X + 1;
-const GRID_ROWS: usize = GRID_Y + 1;
-const GRID_VERTS: usize = GRID_COLS * GRID_ROWS;
+const ANIME_PORTRAIT: ImageAsset = nsh_core::element::asset!("anime_character.png");
+const PORTRAIT_ASPECT: f32 = 576.0 / 768.0;
 const SIM_FPS: f64 = 60.0;
 const SIM_DT: f64 = 1.0 / SIM_FPS;
 const TRAIL_LEN: usize = 60;
@@ -43,6 +39,24 @@ const ANCHOR_L_X: f64 = 0.605;
 const ANCHOR_Y: f64 = 0.625;
 const ANCHOR_RX: f64 = 0.145;
 const ANCHOR_RY: f64 = 0.120;
+
+// Torso soft-body Live2D triangle mesh grid bounds (perimeter has strictly zero local weight).
+const TORSO_U0: f64 = 0.22;
+const TORSO_U1: f64 = 0.78;
+const TORSO_V0: f64 = 0.44;
+const TORSO_V1: f64 = 0.80;
+const TORSO_NX: usize = 12;
+const TORSO_NY: usize = 9;
+const TORSO_COLS: usize = TORSO_NX + 1;
+const TORSO_ROWS: usize = TORSO_NY + 1;
+const TORSO_VERTS: usize = TORSO_COLS * TORSO_ROWS;
+
+// Flowing lower-hair flank patch dimensions.
+const HAIR_NX: usize = 3;
+const HAIR_NY: usize = 5;
+const HAIR_COLS: usize = HAIR_NX + 1;
+const HAIR_ROWS: usize = HAIR_NY + 1;
+const HAIR_VERTS: usize = HAIR_COLS * HAIR_ROWS;
 
 /// Props for the [`AnimeView`] interactive 2D anime soft-body physics component.
 #[derive(Clone, Debug, PartialEq, Props)]
@@ -98,49 +112,6 @@ pub enum AnimeViewEvent {
     },
 }
 
-struct PortraitAsset {
-    width: usize,
-    height: usize,
-    rgb: Vec<u8>,
-}
-
-fn portrait_asset() -> &'static PortraitAsset {
-    static ASSET: OnceLock<PortraitAsset> = OnceLock::new();
-    ASSET.get_or_init(|| {
-        let decoder = png::Decoder::new(std::io::Cursor::new(PORTRAIT_PNG));
-        let mut reader = decoder.read_info().expect("embedded anime portrait PNG header");
-        let mut buf = vec![0u8; reader.output_buffer_size()];
-        let info = reader
-            .next_frame(&mut buf)
-            .expect("embedded anime portrait PNG frame");
-        let raw = &buf[..info.buffer_size()];
-        let width = info.width as usize;
-        let height = info.height as usize;
-        let rgb = match info.color_type {
-            png::ColorType::Rgb => raw.to_vec(),
-            png::ColorType::Rgba => {
-                let mut out = Vec::with_capacity(width * height * 3);
-                for px in raw.as_chunks::<4>().0 {
-                    out.extend_from_slice(&px[..3]);
-                }
-                out
-            },
-            other => panic!("unexpected anime portrait PNG color type: {other:?}"),
-        };
-        PortraitAsset { width, height, rgb }
-    })
-}
-
-struct RigWeights {
-    base_u: [f32; GRID_VERTS],
-    base_v: [f32; GRID_VERTS],
-    w_r: [f32; GRID_VERTS],
-    w_l: [f32; GRID_VERTS],
-    w_torso: [f32; GRID_VERTS],
-    w_head: [f32; GRID_VERTS],
-    w_hair: [f32; GRID_VERTS],
-}
-
 #[inline]
 fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
@@ -160,62 +131,125 @@ fn wendland_ellipse(u: f64, v: f64, cx: f64, cy: f64, rx: f64, ry: f64) -> f64 {
     }
 }
 
-fn rig_weights() -> &'static RigWeights {
-    static WEIGHTS: OnceLock<RigWeights> = OnceLock::new();
-    WEIGHTS.get_or_init(|| {
-        let mut base_u = [0.0f32; GRID_VERTS];
-        let mut base_v = [0.0f32; GRID_VERTS];
-        let mut w_r = [0.0f32; GRID_VERTS];
-        let mut w_l = [0.0f32; GRID_VERTS];
-        let mut w_torso = [0.0f32; GRID_VERTS];
-        let mut w_head = [0.0f32; GRID_VERTS];
-        let mut w_hair = [0.0f32; GRID_VERTS];
+struct TorsoPatchRig {
+    u: [f64; TORSO_VERTS],
+    v: [f64; TORSO_VERTS],
+    w_r: [f64; TORSO_VERTS],
+    w_l: [f64; TORSO_VERTS],
+    active_tris: Vec<[usize; 3]>,
+}
 
-        for gy in 0..GRID_ROWS {
-            let v = (gy as f64) / (GRID_Y as f64);
-            for gx in 0..GRID_COLS {
-                let u = (gx as f64) / (GRID_X as f64);
-                let idx = gy * GRID_COLS + gx;
-                base_u[idx] = u as f32;
-                base_v[idx] = v as f32;
+struct HairPatchRig {
+    u: [f64; HAIR_VERTS],
+    v: [f64; HAIR_VERTS],
+    w: [f64; HAIR_VERTS],
+    active_tris: Vec<[usize; 3]>,
+}
 
-                // Compact C2 soft-body weights strictly isolated from arms, collar, and face.
+struct AnimeMeshRig {
+    torso: TorsoPatchRig,
+    hair_left: HairPatchRig,
+    hair_right: HairPatchRig,
+}
+
+fn build_hair_patch(u0: f64, u1: f64, v0: f64, v1: f64) -> HairPatchRig {
+    let mut u_arr = [0.0f64; HAIR_VERTS];
+    let mut v_arr = [0.0f64; HAIR_VERTS];
+    let mut w_arr = [0.0f64; HAIR_VERTS];
+    for gy in 0..HAIR_ROWS {
+        let ty = (gy as f64) / (HAIR_NY as f64);
+        let v = v0 + (v1 - v0) * ty;
+        let wv = (ty * PI).sin().powi(2);
+        for gx in 0..HAIR_COLS {
+            let tx = (gx as f64) / (HAIR_NX as f64);
+            let u = u0 + (u1 - u0) * tx;
+            let wu = (tx * PI).sin().powi(2);
+            let idx = gy * HAIR_COLS + gx;
+            u_arr[idx] = u;
+            v_arr[idx] = v;
+            w_arr[idx] = wu * wv;
+        }
+    }
+    let mut active_tris = Vec::with_capacity(HAIR_NX * HAIR_NY * 2);
+    for gy in 0..HAIR_NY {
+        for gx in 0..HAIR_NX {
+            let i00 = gy * HAIR_COLS + gx;
+            let i10 = i00 + 1;
+            let i01 = i00 + HAIR_COLS;
+            let i11 = i01 + 1;
+            for tri in [[i00, i10, i11], [i00, i11, i01]] {
+                if tri.iter().any(|&idx| w_arr[idx] > 1e-4) {
+                    active_tris.push(tri);
+                }
+            }
+        }
+    }
+    HairPatchRig {
+        u: u_arr,
+        v: v_arr,
+        w: w_arr,
+        active_tris,
+    }
+}
+
+fn anime_mesh_rig() -> &'static AnimeMeshRig {
+    static RIG: OnceLock<AnimeMeshRig> = OnceLock::new();
+    RIG.get_or_init(|| {
+        let mut u_arr = [0.0f64; TORSO_VERTS];
+        let mut v_arr = [0.0f64; TORSO_VERTS];
+        let mut w_r = [0.0f64; TORSO_VERTS];
+        let mut w_l = [0.0f64; TORSO_VERTS];
+
+        for gy in 0..TORSO_ROWS {
+            let ty = (gy as f64) / (TORSO_NY as f64);
+            let v = TORSO_V0 + (TORSO_V1 - TORSO_V0) * ty;
+            for gx in 0..TORSO_COLS {
+                let tx = (gx as f64) / (TORSO_NX as f64);
+                let u = TORSO_U0 + (TORSO_U1 - TORSO_U0) * tx;
+                let idx = gy * TORSO_COLS + gx;
+                u_arr[idx] = u;
+                v_arr[idx] = v;
+
+                // Strictly zero on the outer perimeter so the patch stitches seamlessly to base draw_image.
+                if gx == 0 || gx == TORSO_NX || gy == 0 || gy == TORSO_NY {
+                    continue;
+                }
                 let wr = wendland_ellipse(u, v, ANCHOR_R_X, ANCHOR_Y, ANCHOR_RX, ANCHOR_RY);
                 let wl = wendland_ellipse(u, v, ANCHOR_L_X, ANCHOR_Y, ANCHOR_RX, ANCHOR_RY);
-                // Softly attenuate across outer arm boundaries (x < 0.25 or x > 0.75) and above collar.
-                let torso_mask = smoothstep(0.45, 0.52, v)
-                    * (1.0 - smoothstep(0.74, 0.80, v))
+                let mask = smoothstep(0.45, 0.51, v)
+                    * (1.0 - smoothstep(0.73, 0.79, v))
                     * smoothstep(0.24, 0.30, u)
                     * (1.0 - smoothstep(0.70, 0.76, u));
-                w_r[idx] = (wr * torso_mask) as f32;
-                w_l[idx] = (wl * torso_mask) as f32;
-
-                // Grounded whole-body breathing & thorax bounce (zero at bottom waist edge).
-                let body_vert = 1.0 - smoothstep(0.72, 0.98, v);
-                let body_horiz = smoothstep(0.06, 0.20, u) * (1.0 - smoothstep(0.80, 0.94, u));
-                w_torso[idx] = (body_vert * body_horiz) as f32;
-
-                // Gentle head/neck follow-through above collar line.
-                let head_v = 1.0 - smoothstep(0.36, 0.46, v);
-                let head_u = smoothstep(0.22, 0.34, u) * (1.0 - smoothstep(0.66, 0.78, u));
-                w_head[idx] = (head_v * head_u) as f32;
-
-                // Flowing lower hair tips on outer left/right flanks.
-                let outer_band =
-                    smoothstep(0.22, 0.31, (u - 0.5).abs()) * (1.0 - smoothstep(0.38, 0.46, (u - 0.5).abs()));
-                let hair_v = smoothstep(0.46, 0.58, v) * (1.0 - smoothstep(0.78, 0.88, v));
-                w_hair[idx] = (outer_band * hair_v) as f32;
+                w_r[idx] = wr * mask;
+                w_l[idx] = wl * mask;
             }
         }
 
-        RigWeights {
-            base_u,
-            base_v,
-            w_r,
-            w_l,
-            w_torso,
-            w_head,
-            w_hair,
+        let mut active_tris = Vec::with_capacity(TORSO_NX * TORSO_NY * 2);
+        for gy in 0..TORSO_NY {
+            for gx in 0..TORSO_NX {
+                let i00 = gy * TORSO_COLS + gx;
+                let i10 = i00 + 1;
+                let i01 = i00 + TORSO_COLS;
+                let i11 = i01 + 1;
+                for tri in [[i00, i10, i11], [i00, i11, i01]] {
+                    if tri.iter().any(|&idx| w_r[idx] > 1e-4 || w_l[idx] > 1e-4) {
+                        active_tris.push(tri);
+                    }
+                }
+            }
+        }
+
+        AnimeMeshRig {
+            torso: TorsoPatchRig {
+                u: u_arr,
+                v: v_arr,
+                w_r,
+                w_l,
+                active_tris,
+            },
+            hair_left: build_hair_patch(0.11, 0.25, 0.48, 0.84),
+            hair_right: build_hair_patch(0.75, 0.89, 0.48, 0.84),
         }
     })
 }
@@ -258,7 +292,7 @@ impl AnimeCycle {
                 thorax_xy: vec![[0.0, 0.0]],
             },
             AnimeMotion::Breathing => {
-                let n = 180usize; // 3.0 s calm breath loop at 60 FPS
+                let n = 180usize;
                 let mut positions = Vec::with_capacity(n);
                 let mut rotations = Vec::with_capacity(n);
                 let mut arms = Vec::with_capacity(n);
@@ -300,7 +334,7 @@ impl AnimeCycle {
                     let (cp, sp) = (pitch.cos(), pitch.sin());
                     rotations.push([[cy, sy * sp, sy * cp], [0.0, cp, -sp], [-sy, cy * sp, cy * cp]]);
                     arms.push(arm_swing(32.0 * phase.sin(), -32.0 * phase.sin()));
-                    thorax_xy.push([x * 0.35, y * 0.38]);
+                    thorax_xy.push([x * 0.30, y * 0.28]);
                 }
                 let drives =
                     drive_from_poses(&positions, &rotations, SIM_FPS, true).unwrap_or_else(|_| vec![AT_REST]);
@@ -325,7 +359,7 @@ impl AnimeCycle {
                     let (cp, sp) = (pitch.cos(), pitch.sin());
                     rotations.push([[1.0, 0.0, 0.0], [0.0, cp, -sp], [0.0, sp, cp]]);
                     arms.push(0.0);
-                    thorax_xy.push([0.0, y * 0.44]);
+                    thorax_xy.push([0.0, y * 0.32]);
                 }
                 let drives =
                     drive_from_poses(&positions, &rotations, SIM_FPS, true).unwrap_or_else(|_| vec![AT_REST]);
@@ -353,7 +387,7 @@ impl AnimeCycle {
                     let (cr, sr) = (roll.cos(), roll.sin());
                     rotations.push([[cy * cr, -cy * sr, sy], [sr, cr, 0.0], [-sy * cr, sy * sr, cy]]);
                     arms.push(arm_swing(20.0 * phase.cos(), -15.0 * phase.sin()));
-                    thorax_xy.push([x * 0.42, y * 0.42]);
+                    thorax_xy.push([x * 0.34, y * 0.30]);
                 }
                 let drives =
                     drive_from_poses(&positions, &rotations, SIM_FPS, true).unwrap_or_else(|_| vec![AT_REST]);
@@ -378,7 +412,6 @@ struct LocalSpring {
 
 impl LocalSpring {
     fn step(&mut self, dt: f64, target_x: f64, target_y: f64, softness: f64, damping: f64) {
-        // Higher softness lowers natural frequency; higher damping suppresses oscillation.
         let omega = 22.0 / softness.clamp(1.0, 2.0).sqrt();
         let zeta = (0.14 + 0.16 * damping.clamp(0.25, 1.0)).clamp(0.12, 0.42);
         let ax = omega * omega * (target_x - self.x) - 2.0 * zeta * omega * self.vx;
@@ -404,7 +437,7 @@ impl LocalSpring {
 
 struct DragState {
     active: bool,
-    side: i8, // -1 viewer-left (R), +1 viewer-right (L), 0 both
+    side: i8,
     origin_u: f64,
     origin_v: f64,
     cur_u: f64,
@@ -427,15 +460,14 @@ impl DragState {
 }
 
 struct AnimeRuntime {
-    left: Option<SwayModel>,  // Character's left (viewer-right)
-    right: Option<SwayModel>, // Character's right (viewer-left)
+    left: Option<SwayModel>,
+    right: Option<SwayModel>,
     left_disp: [f64; 3],
     right_disp: [f64; 3],
     left_max_mm: f64,
     n3_y_window: VecDeque<f64>,
     spring_r: LocalSpring,
     spring_l: LocalSpring,
-    head_spring: LocalSpring,
     hair_spring: LocalSpring,
     cycle: AnimeCycle,
     cycle_idx: usize,
@@ -444,7 +476,7 @@ struct AnimeRuntime {
     next_telemetry_frame: u64,
     accum_sec: f64,
     impulse_ticks: u32,
-    impulse_side: i8, // -1 viewer-left (R), 0 both, +1 viewer-right (L)
+    impulse_side: i8,
     settled: bool,
     softness: f64,
     damping: f64,
@@ -452,16 +484,11 @@ struct AnimeRuntime {
     condition: String,
     drag: DragState,
     error: Option<String>,
-    // Pre-allocated warp grid & RGBA output buffer
-    grid_src_u: Vec<f32>,
-    grid_src_v: Vec<f32>,
-    grid_shade: Vec<f32>,
-    frame_rgba: Vec<u8>,
 }
 
 impl AnimeRuntime {
     fn new() -> Self {
-        let mut rt = Self {
+        Self {
             left: None,
             right: None,
             left_disp: [0.0; 3],
@@ -470,7 +497,6 @@ impl AnimeRuntime {
             n3_y_window: VecDeque::with_capacity(TRAIL_LEN),
             spring_r: LocalSpring::default(),
             spring_l: LocalSpring::default(),
-            head_spring: LocalSpring::default(),
             hair_spring: LocalSpring::default(),
             cycle: AnimeCycle::build(AnimeMotion::Breathing),
             cycle_idx: 0,
@@ -487,13 +513,7 @@ impl AnimeRuntime {
             condition: "bra".to_owned(),
             drag: DragState::idle(),
             error: None,
-            grid_src_u: vec![0.0; GRID_VERTS],
-            grid_src_v: vec![0.0; GRID_VERTS],
-            grid_shade: vec![0.0; GRID_VERTS],
-            frame_rgba: vec![255u8; IMG_W * IMG_H * 4],
-        };
-        rt.render_frame();
-        rt
+        }
     }
 
     fn rebuild_models(
@@ -521,7 +541,6 @@ impl AnimeRuntime {
         self.condition = cond.as_str().to_owned();
         self.error = None;
         self.settled = false;
-        self.render_frame();
         Ok(())
     }
 
@@ -557,7 +576,7 @@ impl AnimeRuntime {
                 self.spring_l.vy += primary;
             },
         }
-        self.hair_spring.vx += f64::from(side) * 0.08 * strength;
+        self.hair_spring.vx += f64::from(side) * 0.09 * strength;
         self.trials
     }
 
@@ -621,12 +640,10 @@ impl AnimeRuntime {
             }
         }
 
-        // Interactive pointer drag target offsets (viewer-space normalized units).
         let (tr_x, tr_y, tl_x, tl_y) = if self.drag.active {
-            let dx = ((self.drag.cur_u - self.drag.origin_u) * 0.42).clamp(-0.032, 0.032);
-            let dy = ((self.drag.cur_v - self.drag.origin_v) * 0.42).clamp(-0.034, 0.034);
-            // Gentle inward press even when held stationary on a dome.
-            let press = 0.011;
+            let dx = ((self.drag.cur_u - self.drag.origin_u) * 0.44).clamp(-0.032, 0.032);
+            let dy = ((self.drag.cur_v - self.drag.origin_v) * 0.44).clamp(-0.034, 0.034);
+            let press = 0.012;
             match self.drag.side {
                 -1 => (dx, dy + press, dx * 0.25, dy * 0.25),
                 1 => (dx * 0.25, dy * 0.25, dx, dy + press),
@@ -640,12 +657,8 @@ impl AnimeRuntime {
             .step(SIM_DT, tr_x, tr_y, self.softness, self.damping);
         self.spring_l
             .step(SIM_DT, tl_x, tl_y, self.softness, self.damping);
-        self.head_spring
-            .step(SIM_DT, thorax[0] * 0.35, -thorax[1] * 0.55, 1.35, 0.72);
         self.hair_spring
-            .step(SIM_DT, -thorax[0] * 0.85, -thorax[1] * 0.75, 1.75, 0.42);
-
-        self.render_frame();
+            .step(SIM_DT, -thorax[0] * 0.9, -thorax[1] * 0.7, 1.75, 0.42);
 
         if self.cycle.preset == AnimeMotion::Idle
             && self.impulse_ticks == 0
@@ -661,8 +674,6 @@ impl AnimeRuntime {
     }
 
     fn effective_side_offsets(&self) -> ([f64; 3], [f64; 3]) {
-        // Map NatuPy SI displacement (metres: x=character-left -> viewer-right, y=up -> viewer -v, z=forward)
-        // into normalized portrait coordinates. Gain calibrated for 384x512 portrait scale (~0.24 m chest width).
         let gain_x = 1.45;
         let gain_y = 1.55;
         let gain_z = 1.15;
@@ -676,161 +687,6 @@ impl AnimeRuntime {
         let l_dz = (self.left_disp[2] * gain_z).clamp(-0.035, 0.035);
 
         ([r_dx, r_dy, r_dz], [l_dx, l_dy, l_dz])
-    }
-
-    fn render_frame(&mut self) {
-        let asset = portrait_asset();
-        let weights = rig_weights();
-        let idx = self.cycle_idx % self.cycle.thorax_xy.len();
-        let thorax = self.cycle.thorax_xy[idx];
-        let (off_r, off_l) = self.effective_side_offsets();
-
-        let body_tx = thorax[0] * 0.45;
-        let body_ty = -thorax[1] * 0.65;
-        let head_tx = self.head_spring.x;
-        let head_ty = self.head_spring.y;
-        let hair_tx = self.hair_spring.x;
-        let hair_ty = self.hair_spring.y;
-
-        // Volume-preserving squash & stretch per side.
-        let squash_r = (off_r[1] * 2.4 - off_r[2] * 1.4).clamp(-0.14, 0.14);
-        let squash_l = (off_l[1] * 2.4 - off_l[2] * 1.4).clamp(-0.14, 0.14);
-
-        // 1. Evaluate 33x41 control cage inverse coordinates (src_u, src_v) and subtle shading delta.
-        for i in 0..GRID_VERTS {
-            let u = f64::from(weights.base_u[i]);
-            let v = f64::from(weights.base_v[i]);
-            let wr = f64::from(weights.w_r[i]);
-            let wl = f64::from(weights.w_l[i]);
-            let wt = f64::from(weights.w_torso[i]);
-            let wh = f64::from(weights.w_head[i]);
-            let whair = f64::from(weights.w_hair[i]);
-
-            let mut du = body_tx * wt + head_tx * wh + hair_tx * whair;
-            let mut dv = body_ty * wt + head_ty * wh + hair_ty * whair;
-            let mut shade = 0.0;
-
-            if wr > 0.0 {
-                let ru = u - ANCHOR_R_X;
-                let rv = v - ANCHOR_Y;
-                du += (off_r[0] - ru * squash_r) * wr;
-                dv += (off_r[1] + rv * squash_r) * wr;
-                shade += (-off_r[1] * 1.6 + off_r[2] * 1.8) * wr;
-            }
-            if wl > 0.0 {
-                let lu = u - ANCHOR_L_X;
-                let lv = v - ANCHOR_Y;
-                du += (off_l[0] - lu * squash_l) * wl;
-                dv += (off_l[1] + lv * squash_l) * wl;
-                shade += (-off_l[1] * 1.6 + off_l[2] * 1.8) * wl;
-            }
-
-            self.grid_src_u[i] = ((u - du).clamp(0.0, 1.0) * ((asset.width - 1) as f64)) as f32;
-            self.grid_src_v[i] = ((v - dv).clamp(0.0, 1.0) * ((asset.height - 1) as f64)) as f32;
-            self.grid_shade[i] = shade.clamp(-0.075, 0.075) as f32;
-        }
-
-        // 2. Rasterize all 32x40 cells with fast linear interpolation + 4-tap bilinear RGB sampling.
-        let src = &asset.rgb;
-        let sw = asset.width;
-        let max_sx = (asset.width - 2) as i32;
-        let max_sy = (asset.height - 2) as i32;
-        let dst = &mut self.frame_rgba;
-
-        for cy in 0..GRID_Y {
-            let y0 = cy * IMG_H / GRID_Y;
-            let y1 = (cy + 1) * IMG_H / GRID_Y;
-            let row_h = (y1 - y0).max(1) as f32;
-            let inv_h = 1.0 / row_h;
-
-            for cx in 0..GRID_X {
-                let x0 = cx * IMG_W / GRID_X;
-                let x1 = (cx + 1) * IMG_W / GRID_X;
-                let cell_w = (x1 - x0).max(1) as f32;
-                let inv_w = 1.0 / cell_w;
-
-                let i00 = cy * GRID_COLS + cx;
-                let i10 = i00 + 1;
-                let i01 = i00 + GRID_COLS;
-                let i11 = i01 + 1;
-
-                let u00 = self.grid_src_u[i00];
-                let u10 = self.grid_src_u[i10];
-                let u01 = self.grid_src_u[i01];
-                let u11 = self.grid_src_u[i11];
-
-                let v00 = self.grid_src_v[i00];
-                let v10 = self.grid_src_v[i10];
-                let v01 = self.grid_src_v[i01];
-                let v11 = self.grid_src_v[i11];
-
-                let s00 = self.grid_shade[i00];
-                let s10 = self.grid_shade[i10];
-                let s01 = self.grid_shade[i01];
-                let s11 = self.grid_shade[i11];
-
-                for py in y0..y1 {
-                    let ty = (py - y0) as f32 * inv_h;
-                    let ul = u00 + (u01 - u00) * ty;
-                    let ur = u10 + (u11 - u10) * ty;
-                    let vl = v00 + (v01 - v00) * ty;
-                    let vr = v10 + (v11 - v10) * ty;
-                    let sl = s00 + (s01 - s00) * ty;
-                    let sr = s10 + (s11 - s10) * ty;
-
-                    let du_step = (ur - ul) * inv_w;
-                    let dv_step = (vr - vl) * inv_w;
-                    let ds_step = (sr - sl) * inv_w;
-                    let mut su = ul;
-                    let mut sv = vl;
-                    let mut sh = sl;
-
-                    let mut out_off = (py * IMG_W + x0) * 4;
-                    for _px in x0..x1 {
-                        let ix = (su as i32).clamp(0, max_sx) as usize;
-                        let iy = (sv as i32).clamp(0, max_sy) as usize;
-                        let fx = (su - ix as f32).clamp(0.0, 1.0);
-                        let fy = (sv - iy as f32).clamp(0.0, 1.0);
-                        let w00 = (1.0 - fx) * (1.0 - fy);
-                        let w10 = fx * (1.0 - fy);
-                        let w01 = (1.0 - fx) * fy;
-                        let w11 = fx * fy;
-
-                        let p00 = (iy * sw + ix) * 3;
-                        let p10 = p00 + 3;
-                        let p01 = p00 + sw * 3;
-                        let p11 = p01 + 3;
-
-                        let mul = 1.0 + sh;
-                        let r = (f32::from(src[p00]) * w00
-                            + f32::from(src[p10]) * w10
-                            + f32::from(src[p01]) * w01
-                            + f32::from(src[p11]) * w11)
-                            * mul;
-                        let g = (f32::from(src[p00 + 1]) * w00
-                            + f32::from(src[p10 + 1]) * w10
-                            + f32::from(src[p01 + 1]) * w01
-                            + f32::from(src[p11 + 1]) * w11)
-                            * mul;
-                        let b = (f32::from(src[p00 + 2]) * w00
-                            + f32::from(src[p10 + 2]) * w10
-                            + f32::from(src[p01 + 2]) * w01
-                            + f32::from(src[p11 + 2]) * w11)
-                            * mul;
-
-                        dst[out_off] = r.clamp(0.0, 255.0) as u8;
-                        dst[out_off + 1] = g.clamp(0.0, 255.0) as u8;
-                        dst[out_off + 2] = b.clamp(0.0, 255.0) as u8;
-                        dst[out_off + 3] = 255;
-
-                        out_off += 4;
-                        su += du_step;
-                        sv += dv_step;
-                        sh += ds_step;
-                    }
-                }
-            }
-        }
     }
 
     fn telemetry(&self) -> NatuPyTelemetry {
@@ -858,13 +714,14 @@ impl AnimeRuntime {
     }
 }
 
-/// Computes the `ResizeMode::Contain` destination rectangle `(ox, oy, rw, rh)` for the `384x512` portrait.
 fn contain_rect(view_w: f32, view_h: f32) -> (f32, f32, f32, f32) {
     let wf = view_w.max(1.0);
     let hf = view_h.max(1.0);
-    let scale = (wf / (IMG_W as f32)).min(hf / (IMG_H as f32));
-    let rw = (IMG_W as f32) * scale;
-    let rh = (IMG_H as f32) * scale;
+    let (rw, rh) = if wf / hf > PORTRAIT_ASPECT {
+        (hf * PORTRAIT_ASPECT, hf)
+    } else {
+        (wf, wf / PORTRAIT_ASPECT)
+    };
     ((wf - rw) * 0.5, (hf - rh) * 0.5, rw, rh)
 }
 
@@ -924,7 +781,6 @@ impl AnimeViewApi {
             rt.n3_y_window.clear();
             rt.spring_r = LocalSpring::default();
             rt.spring_l = LocalSpring::default();
-            rt.head_spring = LocalSpring::default();
             rt.hair_spring = LocalSpring::default();
             rt.drag = DragState::idle();
             rt.impulse_ticks = 0;
@@ -932,7 +788,6 @@ impl AnimeViewApi {
             rt.frame = 0;
             rt.trials = 0;
             rt.settled = rt.cycle.preset == AnimeMotion::Idle;
-            rt.render_frame();
             rt.telemetry()
         };
         self.revision.update(|r| *r = r.wrapping_add(1));
@@ -950,7 +805,7 @@ impl AnimeViewApi {
 pub fn AnimeView(props: AnimeViewProps, cx: Scope<AnimeViewEvent>) -> impl IntoElement {
     let runtime = Rc::new(RefCell::new(AnimeRuntime::new()));
     let revision = signal(0u64);
-    let layout_size: Signal<(f32, f32)> = signal((520.0, 560.0));
+    let layout_size: Signal<(f32, f32)> = signal((520.0, 580.0));
 
     cx.methods(AnimeViewApi {
         runtime: Rc::clone(&runtime),
@@ -1054,7 +909,7 @@ pub fn AnimeView(props: AnimeViewProps, cx: Scope<AnimeViewEvent>) -> impl IntoE
                     if rt.left.is_some() {
                         rt.accum_sec += dt;
                         let mut steps = 0;
-                        while rt.accum_sec >= SIM_DT && steps < 2 {
+                        while rt.accum_sec >= SIM_DT && steps < 3 {
                             rt.accum_sec -= SIM_DT;
                             if rt.step_once() {
                                 stepped = true;
@@ -1077,26 +932,15 @@ pub fn AnimeView(props: AnimeViewProps, cx: Scope<AnimeViewEvent>) -> impl IntoE
         });
     }
 
-    let rt_img = Rc::clone(&runtime);
-    let portrait_img = image(move || {
-        let _rev = revision.get();
-        let bytes = rt_img.borrow().frame_rgba.clone();
-        ImageSrc::rgba(IMG_W as u32, IMG_H as u32, bytes)
-    })
-    .size_full()
-    .object_fit(ResizeMode::Contain);
-
-    let rt_overlay = Rc::clone(&runtime);
+    let rt_paint = Rc::clone(&runtime);
     let show_mesh_prop = props.show_mesh;
-    let overlay_canvas = canvas(move || {
+    let stage_canvas = canvas(move || {
         let _rev = revision.get();
         let show_mesh = show_mesh_prop.get();
         let (w, h) = layout_size.get();
-        let rt = rt_overlay.borrow();
-        paint_anime_overlay(&rt, w, h, show_mesh)
+        let rt = rt_paint.borrow();
+        paint_anime_stage(&rt, w, h, show_mesh)
     })
-    .absolute()
-    .inset_0()
     .size_full();
 
     let interactive_prop = props.interactive;
@@ -1229,8 +1073,7 @@ pub fn AnimeView(props: AnimeViewProps, cx: Scope<AnimeViewEvent>) -> impl IntoE
                 side: label.to_owned(),
             });
         })
-        .child(portrait_img)
-        .child(overlay_canvas)
+        .child(stage_canvas)
 }
 
 #[inline]
@@ -1243,8 +1086,89 @@ fn rgba(r: u8, g: u8, b: u8, a: u8) -> Hsla {
     })
 }
 
-fn paint_anime_overlay(rt: &AnimeRuntime, view_w: f32, view_h: f32, show_mesh: bool) -> Painter {
-    let mut p = Painter::new();
+#[inline]
+fn bounds(x: f32, y: f32, w: f32, h: f32) -> Bounds<Points> {
+    Bounds::new(Point::new(Points(x), Points(y)), Size::new(Points(w), Points(h)))
+}
+
+#[inline]
+fn expand_tri(pts: [(f32, f32); 3], pad_px: f32) -> [(f32, f32); 3] {
+    let cx = (pts[0].0 + pts[1].0 + pts[2].0) * (1.0 / 3.0);
+    let cy = (pts[0].1 + pts[1].1 + pts[2].1) * (1.0 / 3.0);
+    std::array::from_fn(|i| {
+        let dx = pts[i].0 - cx;
+        let dy = pts[i].1 - cy;
+        let len = dx.hypot(dy);
+        if len > 1e-3 {
+            let s = pad_px / len;
+            (pts[i].0 + dx * s, pts[i].1 + dy * s)
+        } else {
+            pts[i]
+        }
+    })
+}
+
+/// Draws one affine-mapped textured triangle from `ANIME_PORTRAIT` (`0..rw x 0..rh`) onto `dst`.
+#[inline]
+fn draw_textured_tri(p: Painter, src: [(f32, f32); 3], dst: [(f32, f32); 3], rw: f32, rh: f32) -> Painter {
+    let (su0, sv0) = src[0];
+    let (su1, sv1) = src[1];
+    let (su2, sv2) = src[2];
+    let denom = (su1 - su0) * (sv2 - sv0) - (su2 - su0) * (sv1 - sv0);
+    if denom.abs() < 1e-4 {
+        return p;
+    }
+    let inv = 1.0 / denom;
+    let (dx0, dy0) = dst[0];
+    let (dx1, dy1) = dst[1];
+    let (dx2, dy2) = dst[2];
+
+    let a = ((dx1 - dx0) * (sv2 - sv0) - (dx2 - dx0) * (sv1 - sv0)) * inv;
+    let c = ((dx2 - dx0) * (su1 - su0) - (dx1 - dx0) * (su2 - su0)) * inv;
+    let b = ((dy1 - dy0) * (sv2 - sv0) - (dy2 - dy0) * (sv1 - sv0)) * inv;
+    let d = ((dy2 - dy0) * (su1 - su0) - (dy1 - dy0) * (su2 - su0)) * inv;
+    let e = dx0 - a * su0 - c * sv0;
+    let f = dy0 - b * su0 - d * sv0;
+
+    let clip = expand_tri(dst, 0.55);
+    p.save()
+        .begin_path()
+        .move_to(clip[0].0, clip[0].1)
+        .line_to(clip[1].0, clip[1].1)
+        .line_to(clip[2].0, clip[2].1)
+        .close_path()
+        .clip()
+        .transform([a, b, c, d, e, f])
+        .draw_image(ANIME_PORTRAIT.url, bounds(0.0, 0.0, rw, rh))
+        .restore()
+}
+
+#[inline]
+fn linear_grad(x0: f32, y0: f32, x1: f32, y1: f32, stops: &[(f32, Hsla)]) -> CanvasGradient {
+    let mut g =
+        CanvasGradient::linear(Point::new(Points(x0), Points(y0)), Point::new(Points(x1), Points(y1)));
+    for &(off, color) in stops {
+        g = g.add_color_stop(Percentage(off), color);
+    }
+    g
+}
+
+fn paint_anime_stage(rt: &AnimeRuntime, view_w: f32, view_h: f32, show_mesh: bool) -> Painter {
+    let bg_grad = linear_grad(
+        0.0,
+        0.0,
+        0.0,
+        view_h.max(1.0),
+        &[
+            (0.0, rgba(231, 243, 240, 255)),
+            (0.45, rgba(238, 247, 245, 255)),
+            (1.0, rgba(228, 243, 238, 255)),
+        ],
+    );
+    let mut p = Painter::new()
+        .fill_style(bg_grad)
+        .fill_rect(0.0, 0.0, view_w, view_h);
+
     if let Some(err) = &rt.error {
         return p
             .font("600 13px sans-serif")
@@ -1252,51 +1176,136 @@ fn paint_anime_overlay(rt: &AnimeRuntime, view_w: f32, view_h: f32, show_mesh: b
             .fill_text(err, 16.0, 28.0);
     }
 
+    let (ox, oy, rw, rh) = contain_rect(view_w, view_h);
+    let rig = anime_mesh_rig();
+    let idx = rt.cycle_idx % rt.cycle.thorax_xy.len();
+    let thorax = rt.cycle.thorax_xy[idx];
+    let (off_r, off_l) = rt.effective_side_offsets();
+
+    let body_tx = (thorax[0] * 0.42) as f32;
+    let body_ty = (-thorax[1] * 0.55) as f32;
+    let base_ox = ox + body_tx * rw;
+    let base_oy = oy + body_ty * rh;
+
+    // 1. Base portrait draw (head, face, collar, arms, waist, studio background).
+    p = p.draw_image(ANIME_PORTRAIT.url, bounds(base_ox, base_oy, rw, rh));
+
+    // 2. Deformed torso soft-body mesh driven by left + right NatuPy FEM solvers and pointer drag.
+    let squash_r = (off_r[1] * 2.3 - off_r[2] * 1.3).clamp(-0.14, 0.14);
+    let squash_l = (off_l[1] * 2.3 - off_l[2] * 1.3).clamp(-0.14, 0.14);
+
+    let mut torso_src = [(0.0f32, 0.0f32); TORSO_VERTS];
+    let mut torso_dst = [(0.0f32, 0.0f32); TORSO_VERTS];
+    for i in 0..TORSO_VERTS {
+        let u = rig.torso.u[i];
+        let v = rig.torso.v[i];
+        let wr = rig.torso.w_r[i];
+        let wl = rig.torso.w_l[i];
+
+        let mut du = 0.0;
+        let mut dv = 0.0;
+        if wr > 0.0 {
+            let ru = u - ANCHOR_R_X;
+            let rv = v - ANCHOR_Y;
+            du += (off_r[0] - ru * squash_r) * wr;
+            dv += (off_r[1] + rv * squash_r) * wr;
+        }
+        if wl > 0.0 {
+            let lu = u - ANCHOR_L_X;
+            let lv = v - ANCHOR_Y;
+            du += (off_l[0] - lu * squash_l) * wl;
+            dv += (off_l[1] + lv * squash_l) * wl;
+        }
+
+        torso_src[i] = ((u as f32) * rw, (v as f32) * rh);
+        torso_dst[i] = (base_ox + ((u + du) as f32) * rw, base_oy + ((v + dv) as f32) * rh);
+    }
+
+    for &[a, b, c] in &rig.torso.active_tris {
+        p = draw_textured_tri(
+            p,
+            [torso_src[a], torso_src[b], torso_src[c]],
+            [torso_dst[a], torso_dst[b], torso_dst[c]],
+            rw,
+            rh,
+        );
+    }
+
+    // 3. Flowing lower hair secondary sway patches.
+    let hair_dx = rt.hair_spring.x;
+    let hair_dy = rt.hair_spring.y;
+    if hair_dx.abs() + hair_dy.abs() > 1e-4 {
+        for patch in [&rig.hair_left, &rig.hair_right] {
+            let mut h_src = [(0.0f32, 0.0f32); HAIR_VERTS];
+            let mut h_dst = [(0.0f32, 0.0f32); HAIR_VERTS];
+            for i in 0..HAIR_VERTS {
+                let u = patch.u[i];
+                let v = patch.v[i];
+                let w = patch.w[i];
+                h_src[i] = ((u as f32) * rw, (v as f32) * rh);
+                h_dst[i] = (
+                    base_ox + ((u + hair_dx * w) as f32) * rw,
+                    base_oy + ((v + hair_dy * w) as f32) * rh,
+                );
+            }
+            for &[a, b, c] in &patch.active_tris {
+                p = draw_textured_tri(
+                    p,
+                    [h_src[a], h_src[b], h_src[c]],
+                    [h_dst[a], h_dst[b], h_dst[c]],
+                    rw,
+                    rh,
+                );
+            }
+        }
+    }
+
+    // 3b. Soft edge feathering so the portrait blends seamlessly into the studio stage background.
+    let fade_w = (rw * 0.075).clamp(16.0, 36.0);
+    let left_fade = linear_grad(
+        base_ox,
+        0.0,
+        base_ox + fade_w,
+        0.0,
+        &[(0.0, rgba(233, 245, 241, 255)), (1.0, rgba(233, 245, 241, 0))],
+    );
+    let right_fade = linear_grad(
+        base_ox + rw - fade_w,
+        0.0,
+        base_ox + rw,
+        0.0,
+        &[(0.0, rgba(233, 245, 241, 0)), (1.0, rgba(233, 245, 241, 255))],
+    );
+    p = p
+        .fill_style(left_fade)
+        .fill_rect(base_ox - 2.0, 0.0, fade_w + 2.0, view_h)
+        .fill_style(right_fade)
+        .fill_rect(base_ox + rw - fade_w, 0.0, fade_w + 2.0, view_h);
+
     if !show_mesh {
         return p;
     }
 
-    let (ox, oy, rw, rh) = contain_rect(view_w, view_h);
-    let weights = rig_weights();
-    let (off_r, off_l) = rt.effective_side_offsets();
-
-    // Draw Live2D deformed cage over active soft-body zone (rows 18..32, cols 7..25).
-    let row_min = 18usize;
-    let row_max = 31usize;
-    let col_min = 7usize;
-    let col_max = 25usize;
-
-    let forward_xy = |gx: usize, gy: usize| -> (f32, f32) {
-        let idx = gy * GRID_COLS + gx;
-        let base_u = f64::from(weights.base_u[idx]);
-        let base_v = f64::from(weights.base_v[idx]);
-        let src_u = f64::from(rt.grid_src_u[idx]) / ((IMG_W - 1) as f64);
-        let src_v = f64::from(rt.grid_src_v[idx]) / ((IMG_H - 1) as f64);
-        // Forward-displaced cage point reflects where original texture vertex moved.
-        let disp_u = base_u + (base_u - src_u);
-        let disp_v = base_v + (base_v - src_v);
-        (ox + (disp_u as f32) * rw, oy + (disp_v as f32) * rh)
-    };
-
+    // 4. Optional Live2D FEM cage + displacement vectors overlay.
     p = p
         .save()
-        .stroke_color(rgba(0x00, 0x69, 0x4E, 0x68))
+        .stroke_color(rgba(0x00, 0x69, 0x4E, 0x72))
         .line_width(1.0)
         .begin_path();
-    for gy in row_min..=row_max {
-        for gx in col_min..=col_max {
-            let (x, y) = forward_xy(gx, gy);
-            if gx == col_min {
+    for gy in 0..TORSO_ROWS {
+        for gx in 0..TORSO_COLS {
+            let (x, y) = torso_dst[gy * TORSO_COLS + gx];
+            if gx == 0 {
                 p = p.move_to(x, y);
             } else {
                 p = p.line_to(x, y);
             }
         }
     }
-    for gx in col_min..=col_max {
-        for gy in row_min..=row_max {
-            let (x, y) = forward_xy(gx, gy);
-            if gy == row_min {
+    for gx in 0..TORSO_COLS {
+        for gy in 0..TORSO_ROWS {
+            let (x, y) = torso_dst[gy * TORSO_COLS + gx];
+            if gy == 0 {
                 p = p.move_to(x, y);
             } else {
                 p = p.line_to(x, y);
@@ -1305,25 +1314,24 @@ fn paint_anime_overlay(rt: &AnimeRuntime, view_w: f32, view_h: f32, show_mesh: b
     }
     p = p.stroke();
 
-    // Draw L and R FEM anchor nodes and instantaneous displacement vectors.
     p = p
         .line_cap(LineCap::Round)
         .line_join(LineJoin::Round)
         .line_width(2.2);
     for (ax, off) in [(ANCHOR_R_X, off_r), (ANCHOR_L_X, off_l)] {
-        let x0 = ox + (ax as f32) * rw;
-        let y0 = oy + (ANCHOR_Y as f32) * rh;
-        let x1 = x0 + (off[0] as f32) * rw * 2.4;
-        let y1 = y0 + (off[1] as f32) * rh * 2.4;
+        let x0 = base_ox + (ax as f32) * rw;
+        let y0 = base_oy + (ANCHOR_Y as f32) * rh;
+        let x1 = x0 + (off[0] as f32) * rw * 2.5;
+        let y1 = y0 + (off[1] as f32) * rh * 2.5;
         p = p
-            .stroke_color(rgba(0xFF, 0x8C, 0x00, 0xE6))
+            .stroke_color(rgba(0xFF, 0x8C, 0x00, 0xEB))
             .begin_path()
             .move_to(x0, y0)
             .line_to(x1, y1)
             .stroke()
             .fill_color(rgba(0x00, 0x7A, 0x5E, 0xFF))
             .begin_path()
-            .arc(x0, y0, 4.0, 0.0, 2.0 * std::f32::consts::PI)
+            .arc(x0, y0, 4.2, 0.0, 2.0 * std::f32::consts::PI)
             .fill()
             .fill_color(rgba(0xFF, 0xC8, 0x3D, 0xFF))
             .begin_path()
@@ -1336,8 +1344,17 @@ fn paint_anime_overlay(rt: &AnimeRuntime, view_w: f32, view_h: f32, show_mesh: b
         "Live2D FEM Cage · {} mL · {} · N3 Δy: {:+.1} mm (range {:.1} mm)",
         rt.volume_ml, rt.condition, tel.n3_disp_mm[1], tel.n3_vertical_range_mm
     );
-    p.font("600 11px monospace")
-        .fill_color(rgba(0x00, 0x4C, 0x39, 0xEE))
-        .fill_text(&label, ox + 10.0, oy + rh - 12.0)
+    let hud_x = 12.0f32;
+    let hud_y = 12.0f32;
+    let hud_h = 26.0f32;
+    let hud_w = ((label.chars().count() as f32) * 6.75 + 20.0).min((view_w - 24.0).max(120.0));
+    p.fill_color(rgba(255, 255, 255, 232))
+        .fill_rect(hud_x, hud_y, hud_w, hud_h)
+        .stroke_color(rgba(0x00, 0x69, 0x4E, 0x44))
+        .line_width(1.0)
+        .stroke_rect(bounds(hud_x, hud_y, hud_w, hud_h))
+        .font("600 11px monospace")
+        .fill_color(rgba(0x00, 0x4C, 0x39, 0xFF))
+        .fill_text(&label, hud_x + 10.0, hud_y + 17.0)
         .restore()
 }

@@ -2676,7 +2676,6 @@ dependencies = [
  "nsh-engine",
  "nsh-testing",
  "openoppai",
- "png 0.17.16",
  "serde",
  "tempfile",
 ]

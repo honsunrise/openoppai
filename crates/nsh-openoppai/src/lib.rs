@@ -40,7 +40,7 @@ use crate::bridge::to_js_error;
 
 #[native_module("nsh-openoppai")]
 fn native(registry: &mut Registry) {
-    registry.assets(nsh_core::assets!());
+    registry.assets(nsh_core::element::assets!());
     registry.class::<OpenOppaiLab>();
     registry.class::<PinchGesture>();
     registry.class::<FreehandGesture>();
