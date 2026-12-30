@@ -1,6 +1,6 @@
 # openoppai
 
-Pure-Rust implementation of the [OpenOPPAI](https://openoppai.com/) 2D dual-dome spring-damper soft-body physics lab, coordinate-based 21-landmark hand gesture recognizers, `tiny-skia` software RGBA renderer, and the NatuPy 3D reduced-order FEM breast surface displacement engine (including exact-interpolating Loop subdivision).
+Pure-Rust implementation of the [OpenOPPAI](https://openoppai.com/) 2D dual-dome spring-damper soft-body physics lab, coordinate-based 21-landmark hand gesture recognizers, `tiny-skia` software RGBA renderer, and the [NatuPy](https://github.com/mino-minomushi/NatuPy) 3D reduced-order FEM breast surface displacement engine (including exact-interpolating Loop subdivision).
 
 Live interactive WebAssembly demo (built with `nsh-openoppai`): **[https://honsunrise.github.io/openoppai/](https://honsunrise.github.io/openoppai/)**
 
@@ -47,6 +47,15 @@ devenv shell -- taplo format
 devenv shell -- cargo fmt --all
 devenv shell rust-check
 ```
+
+## Credits & Upstream Projects
+
+This project is a Rust / Native Shell port of algorithms and model parameters from the following upstream open-source projects:
+
+- **OpenOPPAI Physics Lab** — [openoppai.com](https://openoppai.com/) by [NyxYujin](https://www.nyxyujin.com/) ([`@NyxYujin`](https://x.com/NyxYujin)), MIT License. Source of the 2D dual-dome spring-damper physics solver, visual diagram design, and 21-landmark pinch/freehand gesture recognizers.
+- **NatuPy** — [github.com/mino-minomushi/NatuPy](https://github.com/mino-minomushi/NatuPy) by るー (`@ru__ru__ru__ru`), MIT License. Source of the 3D reduced-order FEM breast surface displacement model and all 36 volume × garment-condition coefficient sets.
+
+Full upstream license texts are preserved in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## License
 

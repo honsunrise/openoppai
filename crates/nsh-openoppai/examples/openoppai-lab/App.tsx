@@ -1,5 +1,5 @@
 import { effect, host, mount, Scroll, signal, Text, View } from "nsh";
-import { Button, Slider, Switch, Tab, Tabs } from "nsh/base";
+import { Button, Link, Slider, Switch, Tab, Tabs } from "nsh/base";
 import { Window } from "nsh/desktop";
 import {
   FreehandGesture,
@@ -899,6 +899,44 @@ function App() {
             </View>
           </View>
         ) : null}
+
+        {/* Upstream Attribution Footer */}
+        <View class="flex-row flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#dde7e1]">
+          <View class="flex-row flex-wrap items-center gap-x-2 gap-y-1">
+            <Text class="text-xs text-[#546b62]">Based on upstream open-source projects (MIT):</Text>
+            <Link
+              href="https://openoppai.com/"
+              title="OpenOPPAI Physics Lab"
+              class="rounded hover:bg-[#e6f4ef] px-1 py-0.5"
+            >
+              <Text class="text-xs font-medium text-[#005842] underline">OpenOPPAI</Text>
+            </Link>
+            <Text class="text-xs text-[#546b62]">by</Text>
+            <Link
+              href="https://www.nyxyujin.com/"
+              title="NyxYujin"
+              class="rounded hover:bg-[#e6f4ef] px-1 py-0.5"
+            >
+              <Text class="text-xs font-medium text-[#005842] underline">NyxYujin</Text>
+            </Link>
+            <Text class="text-xs text-[#7b9188]">·</Text>
+            <Link
+              href="https://github.com/mino-minomushi/NatuPy"
+              title="NatuPy on GitHub"
+              class="rounded hover:bg-[#e6f4ef] px-1 py-0.5"
+            >
+              <Text class="text-xs font-medium text-[#005842] underline">NatuPy</Text>
+            </Link>
+            <Text class="text-xs text-[#546b62]">by るー (@ru__ru__ru__ru)</Text>
+          </View>
+          <Link
+            href="https://github.com/honsunrise/openoppai"
+            title="Rust / Native Shell port source repository"
+            class="rounded hover:bg-[#e6f4ef] px-1 py-0.5"
+          >
+            <Text class="text-xs font-mono text-[#005842] underline">github.com/honsunrise/openoppai</Text>
+          </Link>
+        </View>
       </View>
     </Scroll>
   );

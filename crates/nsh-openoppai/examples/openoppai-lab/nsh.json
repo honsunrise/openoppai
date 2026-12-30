@@ -5,6 +5,7 @@
   "build": 1,
   "capabilities": {
     "windows": true,
+    "openUrl": true,
     "host": ["camera.*"]
   },
   "web": {

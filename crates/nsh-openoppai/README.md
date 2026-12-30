@@ -1,6 +1,6 @@
 # nsh-openoppai
 
-Native Shell (`nsh 0.11.1`) module backed by [`openoppai`](https://github.com/honsunrise/openoppai), providing JS/TSX bindings, hardware-accelerated `Painter` renderers, and declarative `<OpenOppai />` / `<NatuPyView />` components.
+Native Shell (`nsh 0.11.1`) module backed by [`openoppai`](https://github.com/honsunrise/openoppai), providing JS/TSX bindings, hardware-accelerated `Painter` renderers, and declarative `<OpenOppai />` / `<NatuPyView />` components ported from [OpenOPPAI](https://openoppai.com/) and [NatuPy](https://github.com/mino-minomushi/NatuPy).
 
 Live interactive Web demo: **[https://honsunrise.github.io/openoppai/](https://honsunrise.github.io/openoppai/)**
 
@@ -56,6 +56,15 @@ devenv shell -- taplo format
 devenv shell -- cargo fmt --all
 devenv shell rust-check
 ```
+
+## Credits & Upstream Projects
+
+`nsh-openoppai` builds on `openoppai`, porting algorithms and model parameters from the following upstream open-source projects:
+
+- **OpenOPPAI Physics Lab** — [openoppai.com](https://openoppai.com/) by [NyxYujin](https://www.nyxyujin.com/) ([`@NyxYujin`](https://x.com/NyxYujin)), MIT License. Source of the 2D dual-dome soft-body physics simulation, visual design, and 21-landmark pinch/freehand gesture recognizers.
+- **NatuPy** — [github.com/mino-minomushi/NatuPy](https://github.com/mino-minomushi/NatuPy) by るー (`@ru__ru__ru__ru`), MIT License. Source of the 3D reduced-order FEM breast surface motion model and all 36 volume × garment-condition coefficient sets.
+
+Full upstream license texts are preserved in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## License
 
