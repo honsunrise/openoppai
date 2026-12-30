@@ -206,7 +206,7 @@ export function createHost(player) {
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function") {
       const hint = window.isSecureContext
         ? "Camera API unavailable in this browser."
-        : "Camera requires HTTPS or http://127.0.0.1:8792/ (secure context).";
+        : "Camera requires HTTPS or http://127.0.0.1 (secure context).";
       stopCamera("unavailable", hint);
       return { ok: false, error: hint };
     }

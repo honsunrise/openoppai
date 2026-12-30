@@ -2,6 +2,8 @@
 
 Pure-Rust implementation of the [OpenOPPAI](https://openoppai.com/) 2D dual-dome spring-damper soft-body physics lab, coordinate-based 21-landmark hand gesture recognizers, `tiny-skia` software RGBA renderer, and the NatuPy 3D reduced-order FEM breast surface displacement engine (including exact-interpolating Loop subdivision).
 
+Live interactive WebAssembly demo (built with `nsh-openoppai`): **[https://honsunrise.github.io/openoppai/](https://honsunrise.github.io/openoppai/)**
+
 ## Workspace Crates
 
 - **`openoppai`** (root): Pure-Rust core engine with zero Native Shell dependencies.

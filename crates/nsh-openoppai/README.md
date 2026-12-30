@@ -2,6 +2,8 @@
 
 Native Shell (`nsh 0.11.1`) module backed by [`openoppai`](https://github.com/honsunrise/openoppai), providing JS/TSX bindings, hardware-accelerated `Painter` renderers, and declarative `<OpenOppai />` / `<NatuPyView />` components.
 
+Live interactive Web demo: **[https://honsunrise.github.io/openoppai/](https://honsunrise.github.io/openoppai/)**
+
 ## Features
 
 - **Pure-Rust core via [`openoppai`](https://crates.io/crates/openoppai)**: Re-exports the standalone `openoppai` crate with zero `nsh-core` coupling in the core engine.
